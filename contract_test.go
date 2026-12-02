@@ -435,6 +435,8 @@ func TestAColonValueOutsideTheColonRulesIsHiddenAndRefused(t *testing.T) {
 		// A literal after a `;` in the value: the `;` ended it.
 		{"quoted name, a literal after a `;`", `{"password": str;"Kq9Lm2Pw7Xc"}`, "Kq9Lm2Pw7Xc"}, // gitleaks:allow (synthetic)
 		{"a word, a literal after a `;`", `{password: str;"Kq9Lm2Pw7Xc"}`, "Kq9Lm2Pw7Xc"},        // gitleaks:allow (synthetic)
+		// A blank between a name and its closing quote: the separator was read as the value, or nothing was.
+		{"a blank inside a quoted name's closing quote", `token ": "Kq9Lm2Pw7Xc"`, "Kq9Lm2Pw7Xc"}, // gitleaks:allow (synthetic)
 	}
 	for _, c := range cases {
 		assertHidden(t, c.name, c.in, c.body, d)

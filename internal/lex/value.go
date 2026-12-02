@@ -53,15 +53,7 @@ func KeywordCallValue(s string, start, e int, statementEnd func(string, int) int
 // keywordCallHead: where the value starts after the name s[start:e] and a glued `=`, when the name is an argument or
 // the value is a call, an index or a lambda.
 func keywordCallHead(s string, start, e int) (v int, ok bool) {
-	k := e
-	for k < len(s) && s[k] == '\\' {
-		k++
-	}
-	if k < len(s) && (s[k] == '"' || s[k] == '\'') {
-		k++
-	} else {
-		k = e
-	}
+	k, _ := NameCloserEnd(s, e)
 	if k < len(s) && s[k] == ']' {
 		k++
 	}
@@ -206,14 +198,8 @@ func blockIndicatorAt(s string, v int) bool {
 
 // colonValueHead: where the value starts after the name s[start:e] and its colon, when ColonValue reads it.
 func colonValueHead(s string, start, e int) (v int, ok bool) {
-	k := e
-	for k < len(s) && s[k] == '\\' {
-		k++
-	}
-	quoted := k < len(s) && (s[k] == '"' || s[k] == '\'')
-	if quoted {
-		k++
-	} else if k > e {
+	k, quoted := NameCloserEnd(s, e)
+	if !quoted && k < len(s) && s[k] == '\\' {
 		return 0, false
 	}
 	k = SkipBlanks(s, k)

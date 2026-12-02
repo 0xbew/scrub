@@ -16,22 +16,11 @@ const maxStatementLines = 12
 // value starts (after the operator and a continuation), or -1. goType allows a type after
 // a bare word (`name string =`), which the audit allows only after `var`.
 func CodeOpAfter(s string, e int, goType bool) int {
-	k := e
 	// The name may be quoted (a level down) and indexed: `os.environ["DB_PASSWORD"] = x`.
-	for k < len(s) && s[k] == '\\' {
-		k++
-	}
-	closedQuote := false
-	if k < len(s) && (s[k] == '"' || s[k] == '\'') {
-		k++
-		closedQuote = true
-	}
+	k, closedQuote := lex.NameCloserEnd(s, e)
 	if k < len(s) && s[k] == ']' {
 		k++
 		closedQuote = true
-	}
-	if !closedQuote {
-		k = e
 	}
 	op := plainOp(s, k, closedQuote)
 	if op < 0 {

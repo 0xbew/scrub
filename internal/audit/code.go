@@ -2,6 +2,7 @@ package audit
 
 import (
 	"strings"
+	"unicode/utf8"
 
 	"github.com/0xbew/scrub/internal/detect"
 	"github.com/0xbew/scrub/internal/lex"
@@ -40,6 +41,7 @@ func (a *auditor) codeNameAt(i, e int) {
 	}
 	a.colonLiterals(i, e)
 	a.keywordCallLiterals(i, e)
+	a.placeholderGlued(e)
 	v := a.codeOpAfter(i, e)
 	if v < 0 {
 		a.getenvDefault(i, e)
@@ -52,6 +54,36 @@ func (a *auditor) codeNameAt(i, e int) {
 		return
 	}
 	a.codeValueAt(v)
+}
+
+// placeholderGlued: after a credential's name ending at e, blanks and a quoted placeholder with a word glued to its
+// closing quote (`password "<redacted>"hunter2"`): a scrubber that took the separator between a quoted name and its
+// value for the value left this, and a receiver reads the glued word as the value.
+func (a *auditor) placeholderGlued(e int) {
+	s := a.s
+	k := lex.SkipBlanks(s, e)
+	o := k
+	for o < len(s) && s[o] == '\\' {
+		o++
+	}
+	if o >= len(s) || (s[o] != '"' && s[o] != '\'') {
+		return
+	}
+	quote := s[k : o+1]
+	n := lex.PlaceholderAt(s, o+1)
+	if n == 0 || !strings.HasPrefix(s[o+1+n:], quote) {
+		return
+	}
+	w := o + 1 + n + len(quote)
+	we := w
+	for we < len(s) && !lex.IsSpaceByte(s[we]) && s[we] != '"' && s[we] != '\'' && s[we] != '\\' &&
+		strings.IndexByte(")]},;|&>`", s[we]) < 0 {
+		we++
+	}
+	if strings.IndexFunc(s[w:we], func(r rune) bool { return r < utf8.RuneSelf && lex.IsAlnumASCII(byte(r)) }) >= 0 &&
+		!lex.OnlyPlaceholders(s[w:we]) {
+		a.hitAt("secret:named-value", o+1, we)
+	}
 }
 
 // colonLiterals: a live literal in a credential's colon value, to the value's end, whatever the value opens with (the
@@ -87,8 +119,8 @@ func (a *auditor) codeOpAfter(i, e int) int {
 // (`getenv("NAME", "x")`).
 func (a *auditor) getenvDefault(i, e int) {
 	s := a.s
-	if i > 0 && (s[i-1] == '"' || s[i-1] == '\'') && e < len(s) && (s[e] == '"' || s[e] == '\'') {
-		k := lex.SkipBlanks(s, e+1)
+	if k, closed := lex.NameCloserEnd(s, e); i > 0 && (s[i-1] == '"' || s[i-1] == '\'') && closed {
+		k = lex.SkipBlanks(s, k)
 		if k < len(s) && s[k] == ',' && a.literalLive(lex.SkipBlanks(s, k+1), lex.LineEnd(s, k)) {
 			a.hit("secret:named-value")
 		}
@@ -182,6 +214,17 @@ func (a *auditor) sqlKeyAt(v int) {
 	}
 	if v < len(s) && (s[v] == '\'' || s[v] == '"') {
 		lo, hi := lex.CrudeValue(s, v)
+		if hi-lo >= 2 && s[hi-1] == s[v] && lex.SeparatorOnly(s[lo+1:hi-1]) && hi < len(s) && !lex.IsSpaceByte(s[hi]) {
+			// The scrubber's separatorPair: a quoted name's closing quote and its value's opening one (`password ": "x"`)
+			// make the value the string the second opens; one that does not close goes with the separator; a
+			// separator after it leaves the first string the value.
+			switch nlo, nhi := lex.CrudeValue(s, hi-1); {
+			case nhi-nlo < 2 || s[nhi-1] != s[v]:
+				hi = nhi // unclosed: the separator and the rest of the line
+			case !lex.SeparatorOnly(s[nlo+1 : nhi-1]):
+				lo, hi = nlo, nhi
+			}
+		}
 		if live(s[lo:hi]) {
 			a.hit("secret:named-value")
 		}

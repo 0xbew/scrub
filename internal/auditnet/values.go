@@ -378,17 +378,22 @@ func netCapitalisedWord(w string) bool {
 	return true
 }
 
-// netStandingName: the credential's name that ends at q and stands as a word, inside its quotes when quoted: where
-// it starts (at its opening quote when quoted) and the name; false when there is none.
+// netStandingName: the credential's name that ends at q and stands as a word, inside its quotes when quoted (q then
+// its closing quote, blanks inside the quotes aside): where it starts (at its opening quote when quoted) and the name;
+// false when there is none.
 func netStandingName(s string, q int, quoted, owned bool) (int, string, bool) {
-	n := q
+	e := q
+	if quoted {
+		e = lex.BlanksBefore(s, q)
+	}
+	n := e
 	for n > 0 && (lex.IsAlnumASCII(s[n-1]) || s[n-1] == '_' || s[n-1] == '-') {
 		n--
 	}
-	if n == q {
+	if n == e {
 		return 0, "", false
 	}
-	name := s[n:q]
+	name := s[n:e]
 	if quoted {
 		if n == 0 || s[n-1] != s[q] {
 			return 0, "", false

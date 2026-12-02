@@ -56,14 +56,36 @@ func (c *Scan) sqlValueAt(v int) {
 	case s[j] == '\'' || s[j] == '"':
 		q := s[j]
 		k := sqlQuoteEnd(s, j, q)
-		if k < len(s) && s[k] == q && k > j+1 {
-			c.hideValue(j+1, k)
+		if k >= len(s) || s[k] != q || k <= j+1 {
+			return
 		}
+		if lex.SeparatorOnly(s[j+1:k]) && k+1 < len(s) && !lex.IsSpaceByte(s[k+1]) {
+			c.separatorPair(j, k, q)
+			return
+		}
+		c.hideValue(j+1, k)
 	case strings.HasPrefix(s[j:], "$$"):
 		k := strings.Index(s[j+2:lex.LineEnd(s, j+2)], "$$")
 		if k > 0 {
 			c.hideValue(j+2, j+2+k)
 		}
+	}
+}
+
+// separatorPair: a separator-only string [j, k] with text glued to its closing quote. As a quoted name's closing quote
+// and its value's opening one (`password ": "x"`), the value is the string the second opens, closed on its line; one
+// that does not close (`": "x` at the line's end, `'::';`) goes whole, with the separator; a separator after it
+// (`'=>', 'x'`) leaves the first string the value.
+func (c *Scan) separatorPair(j, k int, q byte) {
+	s := c.S
+	e := sqlQuoteEnd(s, k, q)
+	switch {
+	case e >= len(s) || s[e] != q:
+		c.hideValue(j+1, e)
+	case lex.SeparatorOnly(s[k+1 : e]):
+		c.hideValue(j+1, k)
+	default:
+		c.hideValue(k+1, e)
 	}
 }
 

@@ -194,14 +194,11 @@ func (c *Scan) quotedNameArgument(start, e int) {
 	}
 	// Any quoted name, whatever stands before its quote (`'"NAME", "x"'`, `f"NAME", "x"` too): the
 	// audit refuses a live literal after one, so the scrubber hides it.
-	k := e
-	for k < len(s) && s[k] == '\\' {
-		k++
-	}
-	if k >= len(s) || (s[k] != '"' && s[k] != '\'') {
+	k, closed := lex.NameCloserEnd(s, e)
+	if !closed {
 		return
 	}
-	k = lex.SkipBlanks(s, k+1)
+	k = lex.SkipBlanks(s, k)
 	if k >= len(s) || s[k] != ',' {
 		return
 	}

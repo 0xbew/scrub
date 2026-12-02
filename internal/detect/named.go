@@ -41,6 +41,7 @@ func (c *Scan) quotedNameAssignment(p, vs int) {
 	for e > 0 && s[e-1] == '\\' {
 		e--
 	}
+	e = lex.BlanksBefore(s, e)
 	q2 := lex.NameRunBefore(s, e)
 	if q2 == e || q2 == 0 || s[q2-1] != s[p-1] {
 		return

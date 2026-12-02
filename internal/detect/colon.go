@@ -172,11 +172,11 @@ func (c *Scan) colonAt(p int) {
 		return
 	}
 	if quoted {
-		if q > 0 && (s[q-1] == '"' || s[q-1] == '\'') {
-			c.jsonField(q, qe, p)
-			c.objectAfter(name, p)
-			c.quotedNameBareValue(name, q, qe, p)
-		}
+		// Whatever stands before the name (its opening quote, blanks, other words of the key, or nothing): a
+		// receiver reads the closing quote and colon as a key's.
+		c.jsonField(q, qe, p)
+		c.objectAfter(name, p)
+		c.quotedNameBareValue(name, q, qe, p)
 		return
 	}
 	c.schemeAssigned(q, name, p)
@@ -205,20 +205,7 @@ func (c *Scan) colonAt(p int) {
 // colonNameEnd: the name before the colon at p: blanks, then a run (possibly quoted). Returns where the run
 // ends and whether a quote closes it (then the end is before the quote and the escapes before it).
 func colonNameEnd(s string, p int) (int, bool) {
-	e := p
-	for e > 0 && (s[e-1] == ' ' || s[e-1] == '\t') {
-		e--
-	}
-	quoted := false
-	qe := e
-	if e > 0 && (s[e-1] == '"' || s[e-1] == '\'') {
-		quoted = true
-		qe = e - 1
-		for qe > 0 && s[qe-1] == '\\' {
-			qe--
-		}
-	}
-	return qe, quoted
+	return lex.NameEndBeforeCloser(s, lex.BlanksBefore(s, p))
 }
 
 // quotedHeadValue: a head only a quoted string admits (`echo "password: x"`): one word, ended where the string

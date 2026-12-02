@@ -13,6 +13,50 @@ func NameRunBefore(s string, i int) int {
 	return j
 }
 
+// NameCloserEnd finds the quote that closes a quoted name ending at e, perhaps escaped and perhaps after blanks
+// written inside the quotes (`"password ": x`, `\"token \"=x`): just past it, and true; e and false when none stands
+// there.
+func NameCloserEnd(s string, e int) (int, bool) {
+	k := SkipBlanks(s, e)
+	for k < len(s) && s[k] == '\\' {
+		k++
+	}
+	if k < len(s) && (s[k] == '"' || s[k] == '\'') {
+		return k + 1, true
+	}
+	return e, false
+}
+
+// BlanksBefore returns where the spaces and tabs ending at i start: a quoted name's own blanks before its closing
+// quote.
+func BlanksBefore(s string, i int) int {
+	for i > 0 && (s[i-1] == ' ' || s[i-1] == '\t') {
+		i--
+	}
+	return i
+}
+
+// NameEndBeforeCloser finds, for text ending at e with a closing quote (perhaps escaped), where the name inside the
+// quotes ends, before the blanks written inside them (`"password ":`), and true; e and false when no quote ends there.
+func NameEndBeforeCloser(s string, e int) (int, bool) {
+	if e == 0 || (s[e-1] != '"' && s[e-1] != '\'') {
+		return e, false
+	}
+	ne := e - 1
+	for ne > 0 && s[ne-1] == '\\' {
+		ne--
+	}
+	return BlanksBefore(s, ne), true
+}
+
+// SeparatorOnly reports text that is a separator and blanks alone (`: `, ` = `, `=>`, `, `), as stands between a quoted
+// name's closing quote and its value's opening quote (`password ": "x"`, `getenv("TOKEN ", "x")`) when that pair is
+// read as one string.
+func SeparatorOnly(v string) bool {
+	t := strings.Trim(v, " \t")
+	return t != "" && strings.Trim(t, ":=>,") == ""
+}
+
 func NameRunAfter(s string, i int) int {
 	j := i
 	for j < len(s) && IsNameChar(s[j]) {

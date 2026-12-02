@@ -64,9 +64,11 @@ func (c *Scan) quotedNameBeforeColon(p int) (int, int, bool) {
 	if e == 0 || (s[e-1] != '"' && s[e-1] != '\'') {
 		return 0, 0, false
 	}
-	qe := e - 1
+	qe := lex.BlanksBefore(s, e-1)
 	q := lex.NameRunBefore(s, qe)
-	if q == qe || q == 0 || (s[q-1] != '"' && s[q-1] != '\'') {
+	// Whatever stands before the name (its opening quote, blanks, other words of the key): the colon rule reads a
+	// closing quote and colon as a key's.
+	if q == qe {
 		return 0, 0, false
 	}
 	return q, qe, true
@@ -114,7 +116,10 @@ func (c *Scan) quotedNameBareValue(name string, q, qe, p int) {
 	}
 	// Only a name first on its line reads every word to a stop word; finding the line's start from each name of a
 	// long line would read the line once per name.
-	j := q - 1
+	j := q
+	if j > 0 && (s[j-1] == '"' || s[j-1] == '\'') {
+		j--
+	}
 	for j > 0 && (s[j-1] == ' ' || s[j-1] == '\t' || s[j-1] == '+' || s[j-1] == '-') {
 		j--
 	}

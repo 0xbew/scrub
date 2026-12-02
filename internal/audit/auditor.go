@@ -100,6 +100,7 @@ func (a *auditor) assignmentAt(p int) {
 		for e > 0 && s[e-1] == '\\' {
 			e--
 		}
+		e = lex.BlanksBefore(s, e)
 		q2 := lex.NameRunBefore(s, e)
 		if q2 == e {
 			return
@@ -214,10 +215,12 @@ func (a *auditor) colonAt(p int) {
 	}
 	name := lex.TrimDashes(s[q:ne])
 	v := lex.SkipSpaceConts(s, p+1)
-	if quoted && q > 0 && (s[q-1] == '"' || s[q-1] == '\'') {
+	if quoted {
 		a.jsonField(name, v)
 		a.quotedNameBareValue(name, p)
-		return
+		if q > 0 && (s[q-1] == '"' || s[q-1] == '\'') {
+			return
+		}
 	}
 	if !vocab.IsCredentialName(name) {
 		return
@@ -258,15 +261,7 @@ func colonNameEnd(s string, p int) (int, bool) {
 	for e > 0 && lex.IsSpaceByte(s[e-1]) {
 		e--
 	}
-	quoted := e > 0 && (s[e-1] == '"' || s[e-1] == '\'')
-	ne := e
-	if quoted {
-		ne = e - 1
-		for ne > 0 && s[ne-1] == '\\' {
-			ne--
-		}
-	}
-	return ne, quoted
+	return lex.NameEndBeforeCloser(s, e)
 }
 
 // jsonField: a quoted name's value at v, a quoted string or an array.
