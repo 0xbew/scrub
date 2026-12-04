@@ -55,8 +55,11 @@ func (c *Scan) longRuns() {
 		if count < 32 {
 			continue
 		}
-		if longRunGoes(s, start, end, eq, body) {
-			c.Hide(start, end, span.KindLong)
+		if !longRunGoes(s, start, end, eq, body) {
+			continue
+		}
+		for _, p := range runParts(s, start, end, eq) {
+			c.Hide(p[0], p[1], span.KindLong)
 		}
 	}
 }

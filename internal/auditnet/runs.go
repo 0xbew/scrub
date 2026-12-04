@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/0xbew/scrub/internal/lex"
+	"github.com/0xbew/scrub/internal/vocab"
 )
 
 // --- long random runs ---------------------------------------------------------------------------------------
@@ -29,12 +30,28 @@ func netLongRun(s string) bool {
 		for j < len(s) && netRunChar(s[j]) {
 			j++
 		}
-		if j-i >= netMinRun && netRandom(s[i:j]) {
+		rest := s[i:j]
+		if len(rest) >= netMinRun && vocab.InGitHostURL(s, i) {
+			rest = netWithoutGitIDs(rest)
+		}
+		if len(rest) >= netMinRun && netRandom(rest) {
 			return true
 		}
 		i = j
 	}
 	return false
+}
+
+// netWithoutGitIDs: a run in a git host's URL with each git object id its path names (`commit/<id>`) taken out, so
+// the id's hex is not read as part of something random next to it.
+func netWithoutGitIDs(run string) string {
+	parts := strings.Split(run, "/")
+	for k := 1; k < len(parts); k++ {
+		if vocab.GitIDInPath(parts[k-1], parts[k]) {
+			parts[k] = ""
+		}
+	}
+	return strings.Join(parts, "/")
 }
 
 func netClass(c byte) int {

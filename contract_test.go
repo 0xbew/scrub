@@ -162,6 +162,9 @@ func TestKeptAroundAHiddenValue(t *testing.T) {
 		{"password family takes --abc", "tool --secret --abc", "tool --secret <redacted>"},
 		// `--name=value` after a credential flag is a value, not an option to leave.
 		{"option-shaped value", "tool --client-secret --Abc=Zx81pLm0Qr", "tool --client-secret <redacted>"},
+		// A commit id in a git host's link is public, and the long-run rule took the owner, repo and path with it.
+		{"commit id in a link", "See https://github.com/acme/widget/blob/3f9a2c1e8b7d6a5f4e3d2c1b0a9f8e7d6c5b4a39/src/x.go#L10",
+			"See https://github.com/acme/widget/blob/3f9a2c1e8b7d6a5f4e3d2c1b0a9f8e7d6c5b4a39/src/x.go#L10"},
 	}
 	for _, c := range cases {
 		if got := Scrub(c.in, NoDenylist, 4000); got != c.want {

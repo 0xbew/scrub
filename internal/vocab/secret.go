@@ -118,3 +118,68 @@ func LooksSecret(value string) bool {
 func keepUnlessSecret(name, value string) bool {
 	return !IsCredentialName(name) && !LooksSecret(value)
 }
+
+// --- git object ids -----------------------------------------------------------------------
+
+// gitIDSegments: the path segments a git host writes a commit, tree or blob id after (GitHub's and GitLab's).
+var gitIDSegments = lex.SetOf("commit", "commits", "blob", "tree", "compare")
+
+// IsGitID reports whether t is a full git object id as git writes it: 40 (SHA-1) or 64 (SHA-256) lower-case hex digits.
+func IsGitID(t string) bool {
+	if len(t) != 40 && len(t) != 64 {
+		return false
+	}
+	for i := 0; i < len(t); i++ {
+		if !lex.IsDigitASCII(t[i]) && (t[i] < 'a' || t[i] > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+// GitIDInPath reports whether seg is a git object id in a URL path whose segment before it (prev) names one (`/commit/<id>`).
+func GitIDInPath(prev, seg string) bool { return gitIDSegments[prev] && IsGitID(seg) }
+
+// maxURLLookback bounds the walk back from a run to its URL's `://`, so a long line of runs stays linear.
+const maxURLLookback = 2048
+
+// InGitHostURL reports whether the text at start stands in the host or path of a URL whose host names a git forge.
+func InGitHostURL(s string, start int) bool {
+	host, ok := urlHost(s, start)
+	return ok && gitHost(host)
+}
+
+// urlHost: the host of the URL the text at start stands in, its port left out: walking back over the characters a
+// host and path are written in reaches `<scheme>://` before anything else (a blank, a quote, a query's `?`, `=` or
+// `&`, userinfo's `@`). False when it does not.
+func urlHost(s string, start int) (string, bool) {
+	floor := max(start-maxURLLookback, 0)
+	for k := start; k > floor; k-- {
+		c := s[k-1]
+		if c == '/' && k >= 4 && s[k-3:k] == "://" {
+			if !lex.IsLowerASCII(s[k-4]) && !lex.IsUpperASCII(s[k-4]) {
+				return "", false
+			}
+			host := s[k:]
+			if e := strings.IndexAny(host, "/:"); e >= 0 {
+				host = host[:e]
+			}
+			return host, true
+		}
+		if !lex.IsAlnumASCII(c) && strings.IndexByte("/.-_~%:", c) < 0 {
+			return "", false
+		}
+	}
+	return "", false
+}
+
+// gitHost: a host whose labels name a git forge: one starting `git` (github.com, gitlab.example.com, git.example.com,
+// gitea.example.com), or Bitbucket's or Codeberg's.
+func gitHost(host string) bool {
+	for label := range strings.SplitSeq(lex.AsciiLower(host), ".") {
+		if strings.HasPrefix(label, "git") || label == "bitbucket" || label == "codeberg" {
+			return true
+		}
+	}
+	return false
+}
