@@ -31,8 +31,8 @@ func netLongRun(s string) bool {
 			j++
 		}
 		rest := s[i:j]
-		if len(rest) >= netMinRun && vocab.InGitHostURL(s, i) {
-			rest = netWithoutGitIDs(rest)
+		if len(rest) >= netMinRun {
+			rest = netWithoutGitIDs(s, i, j)
 		}
 		if len(rest) >= netMinRun && netRandom(rest) {
 			return true
@@ -42,16 +42,17 @@ func netLongRun(s string) bool {
 	return false
 }
 
-// netWithoutGitIDs: a run in a git host's URL with each git object id its path names (`commit/<id>`) taken out, so
+// netWithoutGitIDs: the run s[i:j] with each git object id a code host's link names (vocab.GitLinkIDs) taken out, so
 // the id's hex is not read as part of something random next to it.
-func netWithoutGitIDs(run string) string {
-	parts := strings.Split(run, "/")
-	for k := 1; k < len(parts); k++ {
-		if vocab.GitIDInPath(parts[k-1], parts[k]) {
-			parts[k] = ""
-		}
+func netWithoutGitIDs(s string, i, j int) string {
+	var b strings.Builder
+	k := i
+	for _, id := range vocab.GitLinkIDs(s, i, j) {
+		b.WriteString(s[k:id[0]])
+		k = id[1]
 	}
-	return strings.Join(parts, "/")
+	b.WriteString(s[k:j])
+	return b.String()
 }
 
 func netClass(c byte) int {

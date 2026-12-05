@@ -1,6 +1,7 @@
 package detect
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/0xbew/scrub/internal/lex"
@@ -24,19 +25,18 @@ func runParts(s string, start, end, eq int) [][2]int {
 	return [][2]int{{start, end}}
 }
 
-// gitLink: the run is a git host's URL path that names a git object id (`github.com/acme/widget/commit/<id>`), and
-// every `/`-separated segment of the run is a word or such an id. A segment that is neither (a base64 value's piece,
-// an unknown hex key) leaves the run whole.
+// gitLink: the run stands in a code host's link that names a git object id (vocab.GitLinkIDs:
+// `https://github.com/acme/widget/commit/<id>`), and every other `/`-separated segment of the run is a word. A segment
+// that is neither (a base64 value's piece, an unknown hex key) leaves the run whole.
 func gitLink(s string, start, end int) bool {
 	token := s[start:end]
 	if !strings.Contains(token, "/") || strings.ContainsAny(token, `+\`) {
 		return false
 	}
-	if !vocab.InGitHostURL(s, start) {
+	ids := vocab.GitLinkIDs(s, start, end)
+	if len(ids) == 0 {
 		return false
 	}
-	named := false
-	prev := ""
 	for lo := start; lo <= end; {
 		hi := strings.IndexByte(s[lo:end], '/')
 		if hi < 0 {
@@ -44,17 +44,12 @@ func gitLink(s string, start, end int) bool {
 		} else {
 			hi += lo
 		}
-		seg := s[lo:hi]
-		switch {
-		case vocab.GitIDInPath(prev, seg):
-			named = true
-		case seg != "" && !vocab.Wordlike(seg, vocab.IsPathSep):
+		if seg := s[lo:hi]; seg != "" && !slices.Contains(ids, [2]int{lo, hi}) && !vocab.Wordlike(seg, vocab.IsPathSep) {
 			return false
 		}
-		prev = seg
 		lo = hi + 1
 	}
-	return named
+	return true
 }
 
 // gitIDInProse: the run at start follows `commit ` or `Fixed in ` (any case, perhaps a backtick between),
@@ -73,23 +68,11 @@ func gitIDInProse(s string, start int) bool {
 	return secondCompareID(s, start)
 }
 
-// secondCompareID: the run at start follows `..` or `...` after a git object id in a git host's `/compare/` segment.
+// secondCompareID: the run at start is the second id of a code host's compare range (`/compare/<id>...<id>`).
 func secondCompareID(s string, start int) bool {
 	k := start
-	for _, dots := range []string{"...", ".."} {
-		if strings.HasSuffix(s[:k], dots) {
-			k -= len(dots)
-			break
-		}
+	for k < len(s) && lex.IsAlnumASCII(s[k]) {
+		k++
 	}
-	if k == start {
-		return false
-	}
-	for _, n := range []int{40, 64} {
-		lo := k - n
-		if lo >= 0 && vocab.IsGitID(s[lo:k]) && strings.HasSuffix(s[:lo], "/compare/") && vocab.InGitHostURL(s, lo) {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(vocab.GitLinkIDs(s, start, k), [2]int{start, k})
 }

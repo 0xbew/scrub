@@ -121,9 +121,6 @@ func keepUnlessSecret(name, value string) bool {
 
 // --- git object ids -----------------------------------------------------------------------
 
-// gitIDSegments: the path segments a git host writes a commit, tree or blob id after (GitHub's and GitLab's).
-var gitIDSegments = lex.SetOf("commit", "commits", "blob", "tree", "compare")
-
 // IsGitID reports whether t is a full git object id as git writes it: 40 (SHA-1) or 64 (SHA-256) lower-case hex digits.
 func IsGitID(t string) bool {
 	if len(t) != 40 && len(t) != 64 {
@@ -137,49 +134,48 @@ func IsGitID(t string) bool {
 	return true
 }
 
-// GitIDInPath reports whether seg is a git object id in a URL path whose segment before it (prev) names one (`/commit/<id>`).
-func GitIDInPath(prev, seg string) bool { return gitIDSegments[prev] && IsGitID(seg) }
+// gitLinkRx: a public code host's link that names a git object id, the whole URL from its scheme: no port, no
+// userinfo, no other host. Group 1 is the segment before the id, 2 the id, 3 a compare range's second id. A link in any
+// other form, on a self-hosted forge or on a host merely named like one (`acme.github.io`), does not match, so its ids
+// stay hidden.
+var gitLinkRx = regexp.MustCompile(`https?://(?:www\.)?(?:github\.com|gitlab\.com|bitbucket\.org|codeberg\.org)/` +
+	`(?:[A-Za-z0-9._-]+/){1,4}(commit|commits|blob|tree|compare)/([0-9a-f]{40}(?:[0-9a-f]{24})?)` +
+	`(?:\.\.\.?([0-9a-f]{40}(?:[0-9a-f]{24})?))?`)
 
-// maxURLLookback bounds the walk back from a run to its URL's `://`, so a long line of runs stays linear.
-const maxURLLookback = 2048
+// maxLinkLookback bounds how far before a run a link's scheme may stand, so the search per run stays bounded.
+const maxLinkLookback = 2048
 
-// InGitHostURL reports whether the text at start stands in the host or path of a URL whose host names a git forge.
-func InGitHostURL(s string, start int) bool {
-	host, ok := urlHost(s, start)
-	return ok && gitHost(host)
-}
-
-// urlHost: the host of the URL the text at start stands in, its port left out: walking back over the characters a
-// host and path are written in reaches `<scheme>://` before anything else (a blank, a quote, a query's `?`, `=` or
-// `&`, userinfo's `@`). False when it does not.
-func urlHost(s string, start int) (string, bool) {
-	floor := max(start-maxURLLookback, 0)
-	for k := start; k > floor; k-- {
-		c := s[k-1]
-		if c == '/' && k >= 4 && s[k-3:k] == "://" {
-			if !lex.IsLowerASCII(s[k-4]) && !lex.IsUpperASCII(s[k-4]) {
-				return "", false
+// GitLinkIDs returns the git object ids in s[lo:hi] that a code host's link names (gitLinkRx), as spans of s. The link must
+// open the text or follow a blank, `(`, `<`, a quote, `[` or a backtick, and its last id must end the text or be
+// followed by a blank or one of `/#?)>"'].,;:!` or a backtick, so a URL glued into another one's path or query
+// (`/https://`, `=https://`), or an id glued to more of a value, is no link.
+func GitLinkIDs(s string, lo, hi int) [][2]int {
+	from := max(lo-maxLinkLookback, 0)
+	var ids [][2]int
+	for _, m := range gitLinkRx.FindAllStringSubmatchIndex(s[from:hi], -1) {
+		start, last := from+m[0], from+m[5]
+		if m[6] >= 0 {
+			if s[from+m[2]:from+m[3]] != "compare" {
+				continue
 			}
-			host := s[k:]
-			if e := strings.IndexAny(host, "/:"); e >= 0 {
-				host = host[:e]
-			}
-			return host, true
+			last = from + m[7]
 		}
-		if !lex.IsAlnumASCII(c) && strings.IndexByte("/.-_~%:", c) < 0 {
-			return "", false
+		if !linkOpens(s, start) || !linkCloses(s, last) {
+			continue
+		}
+		for _, g := range [][2]int{{m[4], m[5]}, {m[6], m[7]}} {
+			if g[0] >= 0 && from+g[0] >= lo {
+				ids = append(ids, [2]int{from + g[0], from + g[1]})
+			}
 		}
 	}
-	return "", false
+	return ids
 }
 
-// gitHost: a host whose labels name a git forge: one starting `git` (github.com, gitlab.example.com, git.example.com,
-// gitea.example.com), or Bitbucket's or Codeberg's.
-func gitHost(host string) bool {
-	for label := range strings.SplitSeq(lex.AsciiLower(host), ".") {
-		if strings.HasPrefix(label, "git") || label == "bitbucket" || label == "codeberg" {
-			return true
-		}
-	}
-	return false
+func linkOpens(s string, i int) bool {
+	return i == 0 || lex.IsSpaceByte(s[i-1]) || strings.IndexByte("(<\"'[`", s[i-1]) >= 0
+}
+
+func linkCloses(s string, i int) bool {
+	return i == len(s) || lex.IsSpaceByte(s[i]) || strings.IndexByte("/#?)>\"'].,;:!`", s[i]) >= 0
 }

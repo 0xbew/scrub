@@ -122,7 +122,7 @@ Detectors (each one root rule):
 | R4 SQL | `PASSWORD 'x'`, `IDENTIFIED BY x` | the SQL literal or word |
 | R5 URL userinfo | `scheme://user:PASS@` | to the `@` |
 | R6 token formats | the gitleaks-derived prefix table (`internal/tokens/tokens.json`) and JWT, also with written escapes blanked and with a one-letter option attached before it (`-d` then the token) blanked | the format |
-| R7 long run | 32+ token characters holding a letter and a digit | the run, kept when a path or an identifier written as code; a git object id (40 or 64 lower-case hex) is kept after `commit ` or `Fixed in ` and as a compare range's second id, and a git host's link (a host label starting `git`, Bitbucket, Codeberg) is kept when an id follows a `commit`, `commits`, `blob`, `tree` or `compare` segment and every other segment is a word |
+| R7 long run | 32+ token characters holding a letter and a digit | the run, kept when a path or an identifier written as code; a git object id (40 or 64 lower-case hex) is kept after `commit ` or `Fixed in ` and a code host's link is kept when the whole URL matches one anchored form (`https?://` then github.com, gitlab.com, bitbucket.org or codeberg.org, optionally behind `www.`, then 1 to 4 path segments, a whole `commit`, `commits`, `blob`, `tree` or `compare` segment and the id, or a compare range's two ids; no port or userinfo; opening the text or after a blank, `(`, `<`, a quote, `[` or a backtick, and closed by a blank or punctuation) and every other segment of the run is a word. Anything else, a self-hosted forge included, stays hidden |
 | R8 shapes and denylist | email, phone (NANP, international), identities, vendors | the match |
 
 R6-R8 read every reading that is not joined (raw, unescaped, JSON, percent-decoded), so an

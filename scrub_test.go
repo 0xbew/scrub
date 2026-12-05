@@ -97,6 +97,10 @@ func TestScrubberHidesWhatItsAuditRefuses(t *testing.T) {
 		// A heredoc after a credential's `NAME=` or `name:`: its body was sent, a blank first line or not.
 		{"heredoc after a name and =", "DB_PASSWORD=<<EOF\n\nzq9xkT7w\nEOF", "DB_PASSWORD=<redacted>\n<redacted>\nEOF"},
 		{"heredoc after a name and a colon", "token: <<EOF\nzq9xkT7w\nEOF", "token: <redacted>\n<redacted>\nEOF"},
+		// A hex value was kept as a commit id after a segment that only ends in `tree` and on a host merely named `git…`.
+		{"hex after a lookalike segment or host",
+			"https://github.com/acme/x-tree/3f9a2c1e8b7d6a5f4e3d2c1b0a9f8e7d6c5b4a39 https://acme.github.io/tree/3f9a2c1e8b7d6a5f4e3d2c1b0a9f8e7d6c5b4a39",
+			"https://github.com/acme/x-<long-token> https://acme.github.<long-token>"},
 	}
 	for _, c := range cases {
 		got := Scrub(c.in, NoDenylist, 4000)
