@@ -1,3 +1,5 @@
+// Package lex holds the lexer's extents, character classes, placeholders and diff rows, which every detector and the
+// audit read.
 package lex
 
 import (

@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/0xbew/scrub/internal/lex"
+	"github.com/0xbew/scrub/internal/vocab"
 )
 
 // ColonStop: what ends a several-word value: a comment, a default, a flag, or what closes
@@ -171,6 +172,7 @@ func (c *Scan) colonAt(p int) {
 	if name == "" {
 		return
 	}
+	c.valueBelow(name, q, p)
 	if quoted {
 		// Whatever stands before the name (its opening quote, blanks, other words of the key, or nothing): a
 		// receiver reads the closing quote and colon as a key's.
@@ -243,5 +245,21 @@ func (c *Scan) colonValueAfter(name string, p int, lineHead, flow, tight bool) {
 			return
 		}
 		c.colonValue(name, vs, true, true)
+	}
+}
+
+// valueBelow: a credential's value on the lines below its name, when the name's colon ends its line (`password:` then
+// `  hunter2`): each line read as a value after the colon is, to its own end, so a backtick or quote a line leaves open
+// does not take the text after the block (a markdown list under `Secrets:`).
+func (c *Scan) valueBelow(name string, q, p int) {
+	if !vocab.IsCredentialName(name) {
+		return
+	}
+	s := c.S
+	for _, v := range lex.ValueLinesBelow(s, q, p) {
+		if IsTypeWord(s, v) || opensObject(s, v) || IsBlockIndicator(s, v) {
+			continue
+		}
+		c.hideColonBody(v, min(colonWords(s, v, false, false), lex.LineEndBeforeCR(s, v)), true)
 	}
 }

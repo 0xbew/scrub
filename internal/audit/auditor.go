@@ -214,6 +214,7 @@ func (a *auditor) colonAt(p int) {
 		return
 	}
 	name := lex.TrimDashes(s[q:ne])
+	a.valueBelow(name, q, p)
 	v := lex.SkipSpaceConts(s, p+1)
 	if quoted {
 		a.jsonField(name, v)
@@ -240,6 +241,23 @@ func (a *auditor) colonAt(p int) {
 		return
 	}
 	a.colonValue(name, w, flow)
+}
+
+// valueBelow: a credential's value on the lines below its name, when the name's colon ends its line, each line read
+// to its own end (the scrubber's valueBelow).
+func (a *auditor) valueBelow(name string, q, p int) {
+	if !vocab.IsCredentialName(name) {
+		return
+	}
+	s := a.s
+	for _, v := range lex.ValueLinesBelow(s, q, p) {
+		if detect.IsTypeWord(s, v) || s[v] == '{' && lex.SchemeTagEnd(s, v) < 0 || detect.IsBlockIndicator(s, v) {
+			continue
+		}
+		if end := min(colonValueEnd(s, v), lex.LineEndBeforeCR(s, v)); live(s[v:end]) {
+			a.hitAt("secret:colon-value", v, end)
+		}
+	}
 }
 
 // quotedNameBareValue: a credential's quoted name's bare value after the colon at p, read as code's assignment is (the

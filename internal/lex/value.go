@@ -228,6 +228,19 @@ func comparedBefore(s string, start int) bool {
 // unquotedHeadContext: before the name at start, its dotted owners, then blanks, diff markers or a list dash, from
 // the line's start or a `{` `,` `(`.
 func unquotedHeadContext(s string, start int) bool {
+	j, ok := ownersStart(s, start)
+	if !ok {
+		return false
+	}
+	for j > 0 && (s[j-1] == ' ' || s[j-1] == '\t' || s[j-1] == '+' || s[j-1] == '-') {
+		j--
+	}
+	return j == 0 || strings.IndexByte("\n{,(", s[j-1]) >= 0
+}
+
+// ownersStart: where the dotted owners before the name at start begin (`db.` in `db.password`); false for a dot with
+// no owner before it.
+func ownersStart(s string, start int) (int, bool) {
 	j := start
 	for j > 0 && s[j-1] == '.' {
 		k := j - 1
@@ -235,14 +248,11 @@ func unquotedHeadContext(s string, start int) bool {
 			k--
 		}
 		if k == j-1 {
-			return false
+			return 0, false
 		}
 		j = k
 	}
-	for j > 0 && (s[j-1] == ' ' || s[j-1] == '\t' || s[j-1] == '+' || s[j-1] == '-') {
-		j--
-	}
-	return j == 0 || strings.IndexByte("\n{,(", s[j-1]) >= 0
+	return j, true
 }
 
 // LoneWordEndsLine reports whether the value at v is one word (letters, digits, `_` `$` `.`) or placeholder, then perhaps a comment,

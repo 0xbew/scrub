@@ -440,6 +440,13 @@ func TestAColonValueOutsideTheColonRulesIsHiddenAndRefused(t *testing.T) {
 		{"a word, a literal after a `;`", `{password: str;"Kq9Lm2Pw7Xc"}`, "Kq9Lm2Pw7Xc"},        // gitleaks:allow (synthetic)
 		// A blank between a name and its closing quote: the separator was read as the value, or nothing was.
 		{"a blank inside a quoted name's closing quote", `token ": "Kq9Lm2Pw7Xc"`, "Kq9Lm2Pw7Xc"}, // gitleaks:allow (synthetic)
+		// A value on the lines below a name whose colon ends its line: no rule read past the line break.
+		{"a value on the next line", "password:\n  Kq9Lm2Pw7Xc", "Kq9Lm2Pw7Xc"},                                 // gitleaks:allow (synthetic)
+		{"a sequence on the next lines", "api_keys:\n  - Kq9Lm2Pw7Xc\n  - Zt4Rw8Pq2Lm", "Zt4Rw8Pq2Lm"},          // gitleaks:allow (synthetic)
+		{"a comment, then a value on the next line", "api_key:   # rotated\n    Kq9Lm2Pw7Xc", "Kq9Lm2Pw7Xc"},    // gitleaks:allow (synthetic)
+		{"quoted name, a value on the next line", "\"password\":\n  Kq9Lm2Pw7Xc", "Kq9Lm2Pw7Xc"},                // gitleaks:allow (synthetic)
+		{"dotted owner, a value on the next line", "spring.datasource.password:\n  Kq9Lm2Pw7Xc", "Kq9Lm2Pw7Xc"}, // gitleaks:allow (synthetic)
+		{"a sequence at its key's indent", "auth:\n  api_keys:\n  - Kq9Lm2Pw7Xc", "Kq9Lm2Pw7Xc"},                // gitleaks:allow (synthetic)
 	}
 	for _, c := range cases {
 		assertHidden(t, c.name, c.in, c.body, d)
@@ -449,7 +456,8 @@ func TestAColonValueOutsideTheColonRulesIsHiddenAndRefused(t *testing.T) {
 	}
 	for _, in := range []string{"Then password: $DB_PASSWORD2 and continue", "see http://example.com:8080/a",
 		"Then token::Token2x here", "at 10:30 today", "token = conf.api_key2", "password:conf.api_key2",
-		"'password': conf.api_key2", `"password": getpass.getpass()`, "echo $HOME$PATH", "price is $5$ and $10$"} {
+		"'password': conf.api_key2", `"password": getpass.getpass()`, "echo $HOME$PATH", "price is $5$ and $10$",
+		"password:\n  type: string\n  format: password"} {
 		if out := Scrub(in, d, 4000); out != in {
 			t.Errorf("Scrub(%q) = %q, want it kept", in, out)
 		}
