@@ -244,3 +244,63 @@ func StrongCredentialName(name string) bool {
 	}
 	return hasAnySuffix(last, strongEndings)
 }
+
+// ConfigCommand is a command that sets a configuration key to the arguments after it: Program, then Sub, the word
+// right before the keys, among its arguments (`git config KEY VALUE`, `aws configure set KEY VALUE`).
+type ConfigCommand struct{ Program, Sub string }
+
+// ConfigCommands are the commands whose key, when it names a credential, sends the credential as the argument
+// after it, a blank between and no `=` or option for a rule to read. Sub is the verb that sets (`set`, not
+// `configure`), so another subcommand's arguments (`aws configure export-credentials --format x`) are no keys.
+var ConfigCommands = []ConfigCommand{
+	{"git", "config"}, {"npm", "set"}, {"yarn", "set"}, {"pnpm", "set"}, {"pip", "set"}, {"pip3", "set"},
+	{"aws", "set"}, {"poetry", "config"}, {"kubectl", "set"}, {"composer", "config"}, {"dotnet", "set"},
+}
+
+// HostCredentialCommands are the config commands whose key names a host and whose value is `user:password`
+// (`bundle config set rubygems.pkg.github.com USER:PASSWORD`), so no credential's name says one follows.
+var HostCredentialCommands = []ConfigCommand{{"bundle", "config"}}
+
+// ColonListKeys are the keys of HostCredentialCommands whose value is a list joined by colons, not a user and
+// password (`bundle config set --local without development:test`).
+var ColonListKeys = map[string]bool{"with": true, "without": true, "only": true}
+
+// StdinSecretOptions are the options that read a credential from standard input, so whatever `echo` or `printf`
+// pipes into their command is one (`echo TOKEN | gh auth login --with-token`).
+var StdinSecretOptions = []string{"--with-token", "--password-stdin"}
+
+// EchoOptions says how many of the words given to prog, `echo` or `printf`, are options it prints nothing for: echo's
+// leading `-n`, `-e` and `-E`, alone or joined (`-ne`). printf's are hidden with what it prints (its `-v NAME` costs
+// nothing to hide). Every word from the first other one on is printed, a dash-led one too (`printf '%s' -n`,
+// `echo hi -n`, `echo -- -n`, `echo --Kq9Lm2`), so it may be the credential.
+func EchoOptions(prog string, words []string) int {
+	if prog != "echo" {
+		return 0
+	}
+	for i, w := range words {
+		if len(w) < 2 || len(w) > len("-neE") || w[0] != '-' || strings.Trim(w[1:], "neE") != "" {
+			return i
+		}
+	}
+	return len(words)
+}
+
+// configSecretSections: a key's first segment that holds a credential under the name of what it is for
+// (composer's `github-oauth.github.com TOKEN`), though the segment names no credential.
+var configSecretSections = map[string]bool{"http-basic": true, "github-oauth": true, "gitlab-oauth": true,
+	"bitbucket-oauth": true, "bearer": true}
+
+// IsConfigCredentialKey says a config command's key's value, in the arguments after it, is a credential. The key names
+// one when its last segment does (`credential.password`, `//registry/:_authToken`) or its first does
+// (`pypi-token.pypi`, `http-basic.pypi USER PASS`), except git's `credential.` section, whose keys are settings
+// (`credential.helper`). A key written with its value (`_authToken=VALUE`) takes no argument after it: its value is
+// its own.
+func IsConfigCredentialKey(key string) bool {
+	segs := strings.FieldsFunc(key, func(r rune) bool { return r == '.' || r == '/' || r == ':' })
+	if len(segs) == 0 || strings.ContainsRune(key, '=') {
+		return false
+	}
+	first := strings.ToLower(segs[0])
+	return first == "http-basic" || configSecretSections[first] || IsCredentialName(segs[len(segs)-1]) ||
+		(len(segs) > 1 && first != "credential" && IsCredentialName(segs[0]))
+}

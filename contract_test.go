@@ -350,8 +350,9 @@ func TestACodeWordGluedToAValueIsTheValue(t *testing.T) {
 // line's head, after a dotted owner, after `( `, opening with a `$` that is no reference, after a quote that never
 // closes, and mid-sentence with `@` `#` `,` inside it; and a dotted value after `:` or `=` that was read as a member
 // chain though a part of it mixes cases and a digit; and a crypt hash whose parameters hold commas, which the value
-// stopped at, or whose hyphenated head (`$bcrypt-sha256$`) read as a reference. Each is hidden, and the audit refuses it
-// unscrubbed.
+// stopped at, or whose hyphenated head (`$bcrypt-sha256$`) read as a reference; and a credential given as a config
+// command's argument after its key, or piped by `echo` into a command that reads one from standard input. Each is
+// hidden, and the audit refuses it unscrubbed.
 func TestAColonValueOutsideTheColonRulesIsHiddenAndRefused(t *testing.T) {
 	d := fakeDenylist(t)
 	cases := []struct{ name, in, body string }{
@@ -447,6 +448,23 @@ func TestAColonValueOutsideTheColonRulesIsHiddenAndRefused(t *testing.T) {
 		{"quoted name, a value on the next line", "\"password\":\n  Kq9Lm2Pw7Xc", "Kq9Lm2Pw7Xc"},                // gitleaks:allow (synthetic)
 		{"dotted owner, a value on the next line", "spring.datasource.password:\n  Kq9Lm2Pw7Xc", "Kq9Lm2Pw7Xc"}, // gitleaks:allow (synthetic)
 		{"a sequence at its key's indent", "auth:\n  api_keys:\n  - Kq9Lm2Pw7Xc", "Kq9Lm2Pw7Xc"},                // gitleaks:allow (synthetic)
+		// A config command's argument after a key that names a credential: no `=`, `:` or option for a rule to read.
+		{"git config, a credential key", "git config --global credential.password Kq9Lm2Pw7Xc", "Kq9Lm2Pw7Xc"},                    // gitleaks:allow (synthetic)
+		{"aws configure set, a profile's key", "aws configure set profile.ci.aws_secret_access_key Kq9Lm2Pw7Xc", "Kq9Lm2Pw7Xc"},   // gitleaks:allow (synthetic)
+		{"npm config set, an option, then the value", "npm config set _authToken --location project Kq9Lm2Pw7Xc", "Kq9Lm2Pw7Xc"},  // gitleaks:allow (synthetic)
+		{"npm config set, a bare auth key", "npm config set _authToken Kq9Lm2Pw7Xc", "Kq9Lm2Pw7Xc"},                               // gitleaks:allow (synthetic)
+		{"yarn config set, a camel-case key", "yarn config set npmAuthToken Kq9Lm2Pw7Xc", "Kq9Lm2Pw7Xc"},                          // gitleaks:allow (synthetic)
+		{"poetry config, a token section", "poetry config pypi-token.pypi Kq9Lm2Pw7Xc", "Kq9Lm2Pw7Xc"},                            // gitleaks:allow (synthetic)
+		{"poetry config, user then password", "poetry config http-basic.pypi ci Kq9Lm2Pw7Xc", "Kq9Lm2Pw7Xc"},                      // gitleaks:allow (synthetic)
+		{"composer config, an oauth section", "composer config --global github-oauth.github.com Kq9Lm2Pw7Xc", "Kq9Lm2Pw7Xc"},      // gitleaks:allow (synthetic)
+		{"bundle config, a host's user:password", "bundle config set --global gems.example.test ci:Kq9Lm2Pw7Xc", "Kq9Lm2Pw7Xc"},   // gitleaks:allow (synthetic)
+		{"echo piped into --with-token", "echo Kq9Lm2Pw7Xc | gh auth login --with-token", "Kq9Lm2Pw7Xc"},                          // gitleaks:allow (synthetic)
+		{"bundle config, a host with no dot", "bundle config gemserver deploy:Kq9Lm2Pw7Xc", "Kq9Lm2Pw7Xc"},                        // gitleaks:allow (synthetic)
+		{"echo piped into an option a `)` ends", "T=$(echo Kq9Lm2Pw7Xc | docker login --password-stdin)", "Kq9Lm2Pw7Xc"},          // gitleaks:allow (synthetic)
+		{"echo piped into an option after a redirection", "echo Kq9Lm2Pw7Xc | docker login 2>&1 --password-stdin", "Kq9Lm2Pw7Xc"}, // gitleaks:allow (synthetic)
+		{"echo piped into --password-stdin", `echo "Kq9Lm2Pw7Xc" | docker login -u ci --password-stdin`, "Kq9Lm2Pw7Xc"},           // gitleaks:allow (synthetic)
+		{"echo piped, a credential led by dashes", "echo -n --Kq9Lm2Pw7Xc | docker login --password-stdin", "Kq9Lm2Pw7Xc"},        // gitleaks:allow (synthetic)
+		{"printf piped, a credential in echo's option letters", "printf '%s' -nEeEnEEn | docker login --password-stdin", "-nEeEnEEn"},
 	}
 	for _, c := range cases {
 		assertHidden(t, c.name, c.in, c.body, d)
@@ -457,9 +475,19 @@ func TestAColonValueOutsideTheColonRulesIsHiddenAndRefused(t *testing.T) {
 	for _, in := range []string{"Then password: $DB_PASSWORD2 and continue", "see http://example.com:8080/a",
 		"Then token::Token2x here", "at 10:30 today", "token = conf.api_key2", "password:conf.api_key2",
 		"'password': conf.api_key2", `"password": getpass.getpass()`, "echo $HOME$PATH", "price is $5$ and $10$",
-		"password:\n  type: string\n  format: password"} {
+		"password:\n  type: string\n  format: password", "git config --global credential.helper store",
+		"git config credential.https://example.test.username bob", "aws configure set region us-east-1",
+		"bundle config set --global mirror.https://rubygems.org https://mirror.example.test"} {
 		if out := Scrub(in, d, 4000); out != in {
 			t.Errorf("Scrub(%q) = %q, want it kept", in, out)
+		}
+	}
+	// Kept, and passed by the audit: a refusal blocks the send as surely as a hidden word changes it.
+	for _, in := range []string{"bundle config set --local without development:test",
+		"echo Kq9Lm2Pw7Xc | sha256sum && gh auth login --with-token", // gitleaks:allow (synthetic)
+		"echo Kq9Lm2Pw7Xc | gh auth login --with-tokens"} {           // gitleaks:allow (synthetic)
+		if out, hits := Scrub(in, d, 4000), Audit(in, d); out != in || len(hits) > 0 {
+			t.Errorf("Scrub(%q) = %q, audit %v; want it kept and passed", in, out, hits)
 		}
 	}
 }

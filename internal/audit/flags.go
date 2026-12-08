@@ -142,6 +142,7 @@ func (a *auditor) options() {
 	}
 	a.opensslPasses()
 	a.npmAuths()
+	a.configSets()
 }
 
 // passwordOptionAt: the argument at at, when it is the option `option` and the value it

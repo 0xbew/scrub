@@ -109,6 +109,7 @@ func (c *Scan) programOptions() {
 	c.mysql()
 	c.secretSet()
 	c.npmAuth()
+	c.configSets()
 }
 
 // hideOptionValue: hides the value of po's option when the argument at a is that option, its
