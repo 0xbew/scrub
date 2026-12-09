@@ -89,6 +89,9 @@ in one place:
 - `quotedRegion`: the shell-quoted word enclosing a position, read left to right per line.
 - `commandOf`: a command's extent for argv detectors, to an unquoted `|` `;` `&` or the
   line end, continuations joined.
+- `ArgvView`: the text with each argument list (`["redis-cli", "-a", "…"]`, `exec.Command("curl", …)`, a YAML flow
+  sequence, a shell array) written as a command's words in place, offset for offset. The program-option and flag
+  readers, and the audit's, read it as well as the text, so an option in a list is read as in a command.
 - `objectEnd` (braces with strings skipped), `heredocBody`, `blockScalarBody` (YAML
   indentation), `sqlLiteral`.
 - **Placeholders are atomic**: a value that is entirely placeholders (and quotes) is

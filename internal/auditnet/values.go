@@ -116,51 +116,65 @@ func netPairLive(v string) bool {
 }
 
 // netProgram: a program whose short option holds a password. apart: the value may also stand after a blank.
-// anywhere: the option is read after any blank on the command, not only among the program's leading options,
-// as the scrubber hides it there (a database or a quoted `-e` statement before it, the statement's own `;` too).
+// mysql: a MySQL or MariaDB client, whose name only opens the program's (`mysqladmin`, `mysql_upgrade`,
+// `mariadb-dump`), and whose password is read as the client reads it (netMySQLPassword) after any blank on the
+// command, not only among the program's leading options, as the scrubber hides it there (a database, a subcommand or
+// a quoted `-e` statement before it, the statement's own `;` too).
 type netProgram struct {
-	name, option    string
-	apart, anywhere bool
+	name, option string
+	apart, mysql bool
 }
 
 var netPrograms = []netProgram{
-	{"mysql", "-p", false, true}, {"mysqldump", "-p", false, true}, {"mysqladmin", "-p", false, false},
-	{"mysqlimport", "-p", false, false}, {"mysqlcheck", "-p", false, false}, {"mysqlshow", "-p", false, false},
-	{"mariadb", "-p", false, false}, {"mariadb-dump", "-p", false, false},
+	{"mysql", "-p", false, true}, {"mariadb", "-p", false, true}, {"mariabackup", "-p", true, true},
+	{"mariadb-backup", "-p", true, true}, {"xtrabackup", "-p", true, true}, {"mydumper", "-p", true, false},
+	{"myloader", "-p", true, false},
 	{"sshpass", "-p", true, false}, {"redis-cli", "-a", true, false},
 }
 
 // netProgramOption: one of netPrograms, then on its command (to `;`, `|`, `&` or the line's end) its option with
-// a value glued to it (or after a blank, where the program allows it) that is not a placeholder.
+// a value glued to it (or after a blank, where the program allows it) that is not a placeholder; in the text as
+// written or, where it holds an argument list, in its view as a command's words (lex.ArgvView).
 func netProgramOption(s string) bool {
+	if netProgramOptionIn(s) {
+		return true
+	}
+	view, ok := lex.ArgvView(s)
+	return ok && netProgramOptionIn(view)
+}
+
+func netProgramOptionIn(s string) bool {
+	lowered := lex.AsciiLower(s)
 	for _, p := range netPrograms {
-		if netProgramLive(s, p) {
+		if netProgramLive(s, lowered, p) {
 			return true
 		}
 	}
 	return false
 }
 
-// netProgramLive: the program name, standing as a word, on a command (to netCommandEnd) that
+// netProgramLive: the program name in any case (lowered: s in lower case), standing as a word or, for a MySQL
+// client, opening one, on a command (to netCommandEnd) that
 // gives its option a live value among the program's own leading options (see netOptionLive), or anywhere on the
-// command for a program read that way (see netOptionAnywhere).
-func netProgramLive(s string, p netProgram) bool {
+// command for a MySQL client (see netMySQLPassword).
+func netProgramLive(s, lowered string, p netProgram) bool {
 	name := p.name
-	for k := strings.Index(s, name); k >= 0; {
+	for k := strings.Index(lowered, name); k >= 0; {
 		after := k + len(name)
+		if p.mysql {
+			after = netProgEnd(s, after)
+		}
 		if (k == 0 || !netProgChar(s[k-1])) && (after >= len(s) || !netProgChar(s[after])) {
 			end := netCommandEnd(s, after)
 			if netOptionLive(s[after:end], p.option, p.apart) {
 				return true
 			}
-			if p.anywhere {
-				if qend := netCommandEndQuoted(s, after); netOptionAnywhere(s[after:qend], p.option) {
-					return true
-				}
+			if p.mysql && netMySQLPassword(s[after:netCommandEndQuoted(s, after)]) {
+				return true
 			}
 			k = end - 1 // the program again on the same command: its options were just read
 		}
-		next := strings.Index(s[k+1:], name)
+		next := strings.Index(lowered[k+1:], name)
 		if next < 0 {
 			break
 		}
@@ -169,19 +183,25 @@ func netProgramLive(s string, p netProgram) bool {
 	return false
 }
 
-// netCommandEnd: the first `;`, `|`, `&` or line break at or after after, or len(s) when none.
+// netCommandEnd: the first `;`, `|` or `&` (not a redirection's: `2>&1`, `>|f`) or line break at or after after, or
+// len(s) when none.
 func netCommandEnd(s string, after int) int {
 	end := after
-	for end < len(s) && strings.IndexByte(";|&\n", s[end]) < 0 {
+	for end < len(s) && !netCommandBreak(s, end) {
 		end++
 	}
 	return end
 }
 
+// netCommandBreak: the byte at i ends a command: `;`, a line break, or a `|` or `&` that is no redirection's.
+func netCommandBreak(s string, i int) bool {
+	return strings.IndexByte(";|&\n", s[i]) >= 0 && !lex.RedirectionAmp(s, i) && !lex.RedirectionPipe(s, i)
+}
+
 // netCommandEndQuoted: netCommandEnd, reading past a quoted argument closed on its line (`-e "use x; select 1"`).
 func netCommandEndQuoted(s string, after int) int {
 	end := after
-	for end < len(s) && strings.IndexByte(";|&\n", s[end]) < 0 {
+	for end < len(s) && !netCommandBreak(s, end) {
 		if q := s[end]; q == '"' || q == '\'' {
 			if k := strings.IndexByte(s[end+1:lex.LineEnd(s, end+1)], q); k >= 0 {
 				end += k + 2
@@ -195,9 +215,25 @@ func netCommandEndQuoted(s string, after int) int {
 
 func netProgChar(c byte) bool { return lex.IsAlnumASCII(c) || c == '-' || c == '_' || c == '.' }
 
+// netProgEnd: the end of the program's name that goes on at i.
+func netProgEnd(s string, i int) int {
+	for i < len(s) && netProgChar(s[i]) {
+		i++
+	}
+	return i
+}
+
 func netOptionLive(cmd, option string, apart bool) bool {
 	f := strings.Fields(cmd)
 	for i := 0; i < len(f); i++ {
+		// A redirection (`2>&1`, `>/dev/null`, `> out`) is the shell's, not an argument: options go on after it. A
+		// quoted `">"` is an argument.
+		if redirection, separate := shellRedirection(f[i]); redirection {
+			if separate {
+				i++
+			}
+			continue
+		}
 		w := strings.Trim(f[i], "\"'")
 		if !strings.HasPrefix(w, "-") {
 			// The program's first plain argument (a database, a host command) ends its own options: what follows
@@ -222,13 +258,27 @@ func netOptionLive(cmd, option string, apart bool) bool {
 	return false
 }
 
-// netOptionAnywhere: option written right after a blank anywhere on cmd, with a value glued to it.
-func netOptionAnywhere(cmd, option string) bool {
+// shellRedirection: the word w is a shell redirection (`2>&1`, `>&2`, `&>f`, `>out`, `2>`, `<in`), and separate when
+// its target is the next word (`> out`). A placeholder (`<redacted>`) is none.
+func shellRedirection(w string) (redirection, separate bool) {
+	op := strings.TrimLeft(w, "0123456789")
+	if op == "" || (op[0] != '<' && op[0] != '>' && !strings.HasPrefix(op, "&>")) || lex.OnlyPlaceholders(w) {
+		return false, false
+	}
+	return true, strings.TrimLeft(op, "<>&|") == ""
+}
+
+// netMySQLPassword: a MySQL client's password option (netMySQLValueAt) written right after a blank anywhere on cmd,
+// with a value glued to it.
+func netMySQLPassword(cmd string) bool {
 	for i := 0; i+1 < len(cmd); i++ {
-		if (cmd[i] != ' ' && cmd[i] != '\t') || !strings.HasPrefix(cmd[i+1:], option) {
+		if (cmd[i] != ' ' && cmd[i] != '\t') || cmd[i+1] != '-' {
 			continue
 		}
-		v := i + 1 + len(option)
+		v := netMySQLValueAt(cmd, i+1)
+		if v < 0 {
+			continue
+		}
 		e := v
 		for e < len(cmd) && !lex.IsSpaceByte(cmd[e]) {
 			e++
@@ -238,6 +288,25 @@ func netOptionAnywhere(cmd, option string) bool {
 		}
 	}
 	return false
+}
+
+// netMySQLValueAt: where the value starts of the option whose dash is at d, when it is a MySQL client's password:
+// right after the `p` of a short option group none of whose letters before it takes a value (user, host, database,
+// socket and port take the rest of the group: `-uapp`), or after `=` for `--password`, a prefix of it from `--pa`, or
+// `--password1` to `--password3`, perhaps behind `--loose-` or `--loose_`; -1 for any other option.
+func netMySQLValueAt(cmd string, d int) int {
+	if strings.HasPrefix(cmd[d:], "--") {
+		return lex.MySQLLongPasswordAt(cmd, d+2)
+	}
+	for j := d + 1; j < len(cmd) && netLetter(cmd[j]); j++ {
+		if cmd[j] == 'p' {
+			return j + 1
+		}
+		if strings.IndexByte("uhDSP", cmd[j]) >= 0 {
+			return -1
+		}
+	}
+	return -1
 }
 
 // netOptionValue: an option's value that is not another option, a reference (`$PW`, `%s`, `{pw}`), placeholders, or

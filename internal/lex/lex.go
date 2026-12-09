@@ -63,6 +63,34 @@ func ContAt(s string, i int) int {
 	return 0
 }
 
+// RedirectionAmp reports whether the `&` at k is a shell redirection's (`2>&1`, `0<&-`, `&>f`), which ends no
+// command, not one that runs the command before it in the background or joins two (`&&`).
+func RedirectionAmp(s string, k int) bool {
+	if k < 0 || k >= len(s) || s[k] != '&' {
+		return false
+	}
+	return redirectionOperatorBefore(s, k) || (k+1 < len(s) && s[k+1] == '>')
+}
+
+// RedirectionPipe reports whether the `|` at k is a shell redirection's (`>|f`, which overwrites a file despite
+// noclobber), which ends no command, not a pipe.
+func RedirectionPipe(s string, k int) bool {
+	return k >= 0 && k < len(s) && s[k] == '|' && redirectionOperatorBefore(s, k) && s[k-1] == '>'
+}
+
+// redirectionOperatorBefore: a `>` or `<` stands right before k, not escaped (`echo x \>|cmd` pipes into cmd; after
+// `\\>` the backslashes escape each other and the `>` is real).
+func redirectionOperatorBefore(s string, k int) bool {
+	if k <= 0 || (s[k-1] != '>' && s[k-1] != '<') {
+		return false
+	}
+	slashes := 0
+	for j := k - 2; j >= 0 && s[j] == '\\'; j-- {
+		slashes++
+	}
+	return slashes%2 == 0
+}
+
 func LineEnd(s string, i int) int {
 	if j := strings.IndexByte(s[i:], '\n'); j >= 0 {
 		return i + j

@@ -52,13 +52,12 @@ func (a *auditor) hostPasswords(args []int) {
 }
 
 // keyArgs: for each command of program in s, its arguments after the first one that is sub (its keys and values).
-// A mention that is an argument of the command before it is skipped: that command's arguments already hold its own,
-// and one long line repeating the command stays linear.
+// A mention that is an argument of the command before it is skipped (readBefore).
 func keyArgs(s, program, sub string) [][]int {
 	var out [][]int
 	var prev []int
 	for _, p := range detect.Programs(s, program) {
-		if _, found := slices.BinarySearch(prev, p); found {
+		if readBefore(prev, p) {
 			continue
 		}
 		prev = detect.CommandArgs(s, p, program)
@@ -70,6 +69,13 @@ func keyArgs(s, program, sub string) [][]int {
 		}
 	}
 	return out
+}
+
+// readBefore: the mention at p is an argument of the command read before it (prev, its arguments): that command's
+// arguments already hold its own, and one long line repeating the command stays linear.
+func readBefore(prev []int, p int) bool {
+	_, found := slices.BinarySearch(prev, p)
+	return found
 }
 
 // crudeWord: the argument at at, read with the audit's own extent, its quotes trimmed.
@@ -112,6 +118,9 @@ func (a *auditor) stdinPipes() {
 			}
 			// Only a pipe after the option before this one is new: an earlier one was read for that option.
 			k := strings.LastIndexByte(s[from:at], '|')
+			for k >= 0 && lex.RedirectionPipe(s, from+k) { // `>|f` is a redirection, not the pipe
+				k = strings.LastIndexByte(s[from:from+k], '|')
+			}
 			pipe := from + k
 			from = at
 			if k < 0 || commandBreak(s, pipe+1, at) || bareLineBreak(s[pipe:at]) {
@@ -130,12 +139,6 @@ func (a *auditor) pipedEchoes(lo, hi int) {
 		if ps := detect.Programs(head, prog); len(ps) > 0 {
 			p := ps[0]
 			args := detect.CommandArgs(head, p, prog)
-			// A redirection's `&` (`echo 2>&1 X`) stops the argument reader; the words after it are the echo's too.
-			for k := lex.NextByte(head, '&', p); k >= 0; k = lex.NextByte(head, '&', k+1) {
-				if redirAmp(head, k) {
-					args = append(args, detect.CommandArgs(head, k+1, "")...)
-				}
-			}
 			words := make([]string, len(args))
 			for i, at := range args {
 				// The whole quoted span, not crudeWord's first word: echo prints `"-n Kq9Lm2"` as it is.
@@ -164,10 +167,10 @@ func bareLineBreak(seg string) bool {
 }
 
 // pipedCommandStart: where the command that ends at the pipe at pipe starts: after the `|`, `;`, `&` or line break
-// before it, read back past a redirection's `&` (`2>&1`, `&>f`), which ends no command.
+// before it, read back past a redirection's `&` or `|` (`2>&1`, `&>f`, `>|f`), which ends no command.
 func pipedCommandStart(s string, pipe int) int {
 	k := strings.LastIndexAny(s[:pipe], "|;&\n")
-	for k > 0 && redirAmp(s, k) {
+	for k > 0 && (lex.RedirectionAmp(s, k) || lex.RedirectionPipe(s, k)) {
 		k = strings.LastIndexAny(s[:k], "|;&\n")
 	}
 	return k + 1
@@ -177,14 +180,9 @@ func pipedCommandStart(s string, pipe int) int {
 // redirection's).
 func commandBreak(s string, lo, hi int) bool {
 	for k := lo; k < hi; k++ {
-		if s[k] == ';' || (s[k] == '&' && k != lo && !redirAmp(s, k)) {
+		if s[k] == ';' || (s[k] == '&' && k != lo && !lex.RedirectionAmp(s, k)) {
 			return true
 		}
 	}
 	return false
-}
-
-// redirAmp: the `&` at k is a redirection's (`>&`, `<&`, `&>`).
-func redirAmp(s string, k int) bool {
-	return k > 0 && s[k] == '&' && (s[k-1] == '>' || s[k-1] == '<' || (k+1 < len(s) && s[k+1] == '>'))
 }

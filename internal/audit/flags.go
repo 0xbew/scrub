@@ -124,25 +124,44 @@ func heredocFirstLine(s string, lo int) string {
 	return line
 }
 
-// options: the programs whose option holds a password with no name to read.
-func (a *auditor) options() {
-	s := a.s
+// options: the programs whose option holds a password with no name to read, in a command or an argument list
+// (withArgvView).
+func (a *auditor) options() { a.withArgvView((*auditor).commandOptions) }
+
+// withArgvView runs read on a, then, where a's text holds an argument list, on its view as a command's words
+// (lex.ArgvView), as the scrubber reads it.
+func (a *auditor) withArgvView(read func(*auditor)) {
+	read(a)
+	if view, ok := lex.ArgvView(a.s); ok {
+		v := *a
+		v.s = view
+		read(&v)
+	}
+}
+
+func (a *auditor) commandOptions() {
 	for _, po := range detect.PasswordOptions {
-		for _, p := range detect.Programs(s, po.Program) {
-			for _, at := range detect.CommandArgs(s, p, po.Program) {
-				a.passwordOptionAt(at, po.Option, po.Attached)
-			}
-		}
+		a.eachArg(po.Program, func(at int) { a.passwordOptionAt(at, po.Option, po.Attached) })
 	}
 	// curl's user:password: whatever follows the user's colon in its argument.
-	for _, p := range detect.Programs(s, "curl") {
-		for _, at := range detect.CommandArgs(s, p, "curl") {
-			a.curlUserAt(at)
-		}
-	}
+	a.eachArg("curl", a.curlUserAt)
 	a.opensslPasses()
 	a.npmAuths()
 	a.configSets()
+}
+
+// eachArg: read on each argument of each command of program, once (readBefore).
+func (a *auditor) eachArg(program string, read func(at int)) {
+	var prev []int
+	for _, p := range detect.Programs(a.s, program) {
+		if readBefore(prev, p) {
+			continue
+		}
+		prev = detect.CommandArgs(a.s, p, program)
+		for _, at := range prev {
+			read(at)
+		}
+	}
 }
 
 // passwordOptionAt: the argument at at, when it is the option `option` and the value it

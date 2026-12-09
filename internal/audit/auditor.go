@@ -59,7 +59,7 @@ func (a *auditor) run() {
 	a.heredocValues()
 	a.assignments()
 	a.colons()
-	a.flags()
+	a.withArgvView((*auditor).flags) // a flag in a command or an argument list
 	a.options()
 	a.headers()
 	if !a.pct {

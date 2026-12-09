@@ -89,18 +89,11 @@ func shellWord(s string, a int) string { return shellQuotes.Replace(s[a:lex.Valu
 // command that reads a credential from standard input (`echo TOKEN | gh auth login --with-token`).
 func (c *Scan) stdinSecrets() {
 	s := c.S
-	ends := map[int]int{}
-	read := map[int]bool{} // a redirection's `&` whose words are read: the chain after it is read too
 	for _, prog := range []string{"echo", "printf"} {
 		for _, args := range commandsOf(s, prog) {
 			// With no argument there is nothing to hide; from its last one the command ends where it does from its start.
-			if len(args) == 0 || !pipesToStdinSecret(s, pipedCommandEnd(s, args[len(args)-1], ends), ends) {
+			if len(args) == 0 || !pipesToStdinSecret(s, commandEnd(s, args[len(args)-1])) {
 				continue
-			}
-			// A redirection's `&` (`echo 2>&1 X`) stops CommandArgs; the words after it are the echo's too.
-			for k := commandEnd(s, args[len(args)-1]); !read[k] && redirectionAmp(s, k); k = commandEnd(s, k+1) {
-				args = append(args, CommandArgs(s, k+1, "")...)
-				read[k] = true
 			}
 			words := make([]string, len(args))
 			for i, a := range args {
@@ -113,33 +106,9 @@ func (c *Scan) stdinSecrets() {
 	}
 }
 
-// pipedCommandEnd: commandEnd of the command at p, read on past each redirection's `&` (`2>&1`, `0<&-`, `&>f`),
-// which ends no command. ends keeps the end read on from each such `&`, so a text of many is read once.
-func pipedCommandEnd(s string, p int, ends map[int]int) int {
-	end := commandEnd(s, p)
-	var seen []int
-	for redirectionAmp(s, end) {
-		if e, ok := ends[end]; ok {
-			end = e
-			break
-		}
-		seen = append(seen, end)
-		end = commandEnd(s, end+1)
-	}
-	for _, k := range seen {
-		ends[k] = end
-	}
-	return end
-}
-
-// redirectionAmp: the `&` at k is a redirection's (`>&`, `<&`, `&>`), not one that ends a command.
-func redirectionAmp(s string, k int) bool {
-	return k > 0 && k < len(s) && s[k] == '&' && (s[k-1] == '>' || s[k-1] == '<' || (k+1 < len(s) && s[k+1] == '>'))
-}
-
 // pipesToStdinSecret: a command ending at end pipes (`|` or `|&`, not `||`) into one that holds an option of
 // vocab.StdinSecretOptions as a word of its own.
-func pipesToStdinSecret(s string, end int, ends map[int]int) bool {
+func pipesToStdinSecret(s string, end int) bool {
 	if end >= len(s) || s[end] != '|' || (end+1 < len(s) && s[end+1] == '|') {
 		return false
 	}
@@ -147,7 +116,7 @@ func pipesToStdinSecret(s string, end int, ends map[int]int) bool {
 	if start < len(s) && s[start] == '&' { // `|&` pipes standard error too
 		start++
 	}
-	next := s[start:pipedCommandEnd(s, start, ends)]
+	next := s[start:commandEnd(s, start)]
 	return slices.ContainsFunc(vocab.StdinSecretOptions, func(opt string) bool { return hasOptionWord(next, opt) })
 }
 

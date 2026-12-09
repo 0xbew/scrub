@@ -2,6 +2,7 @@ package detect
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/0xbew/scrub/internal/lex"
@@ -10,7 +11,8 @@ import (
 // --- program options (R2) ----------------------------------------------------------------
 
 // CommandArgs: positions after a space or tab inside the command that starts at p, up to
-// an unquoted `|` `;` `&` or the line end (continuations join), quoted arguments read whole.
+// an unquoted `|` `;` `&` or the line end (continuations join), quoted arguments read whole. A redirection's `&` or
+// `|` (`2>&1`, `&>f`, `>|f`) ends no command, so the arguments after it are read too.
 func CommandArgs(s string, p int, program string) []int {
 	var out []int
 	i := p + len(program)
@@ -19,8 +21,7 @@ func CommandArgs(s string, p int, program string) []int {
 			i += n
 			continue
 		}
-		c := s[i]
-		if c == '\n' || c == '|' || c == ';' || c == '&' {
+		if commandBreakAt(s, i) {
 			break
 		}
 		if (i == 0 || s[i-1] == ' ' || s[i-1] == '\t' || (i >= 2 && s[i-1] == '\n' && s[i-2] == '\\')) && i > p {
@@ -90,16 +91,40 @@ var PasswordOptions = []passwordOption{
 	{"redis-cli", "-a", false, false},
 	{"openssl", "-k", false, false},
 	{"openssl", "-K", false, false},
+	{"mydumper", "-p", true, false},
+	{"myloader", "-p", true, false},
+	{"mariabackup", "-p", true, false},
+	{"mariadb-backup", "-p", true, false},
+	{"xtrabackup", "-p", true, false},
 }
 
-func (c *Scan) programOptions() {
+// programOptions: every program option and command argument that holds a credential, in a command or an argument
+// list (withArgvView).
+func (c *Scan) programOptions() { c.withArgvView((*Scan).commandOptions) }
+
+// withArgvView runs read on c, then, where c's text holds an argument list (`["redis-cli", "-a", "…"]`), on its view
+// as a command's words (lex.ArgvView): a reader of shell words reads a list's elements as the same words.
+func (c *Scan) withArgvView(read func(*Scan)) {
+	read(c)
+	if view, ok := lex.ArgvView(c.S); ok {
+		read(&Scan{S: view, R: c.R, Out: c.Out})
+	}
+}
+
+func (c *Scan) commandOptions() {
 	s := c.S
 	for _, po := range PasswordOptions {
+		// A mention that is an argument of the command before it was read with that command (commandsOf).
+		var prev []int
 		for _, p := range Programs(s, po.Program) {
 			if po.leftDash && p > 0 && s[p-1] == '-' {
 				continue
 			}
-			for _, a := range CommandArgs(s, p, po.Program) {
+			if _, found := slices.BinarySearch(prev, p); found {
+				continue
+			}
+			prev = CommandArgs(s, p, po.Program)
+			for _, a := range prev {
 				c.hideOptionValue(po, a)
 			}
 		}
@@ -130,11 +155,13 @@ func (c *Scan) hideOptionValue(po passwordOption, a int) {
 	c.hideValue(v, lex.ValueEnd(s, v))
 }
 
-// curlUser: `curl -u user:password` and its spellings; everything after the user's colon.
+// curlUser: `curl -u user:password` and its spellings; everything after the user's colon. A mention that is an
+// argument of the command read before it is not read again (commandsOf): an argument list's view joins a list over
+// lines into one command, and reading each mention to its end took time growing with the square of the list.
 func (c *Scan) curlUser() {
 	s := c.S
-	for _, p := range Programs(s, "curl") {
-		for _, a := range CommandArgs(s, p, "curl") {
+	for _, args := range commandsOf(s, "curl") {
+		for _, a := range args {
 			if s[a] != '-' {
 				continue
 			}
@@ -309,18 +336,48 @@ func SkipConts(s string, i int) int {
 	}
 }
 
-// mysql: every attached `-p` in a mysql or mysqldump command.
+// mysql: every password a MySQL or MariaDB client reads (mysqlPasswords) on its command. A client named inside the
+// command read before it (`mysql mysql …`, `/mysql/mysql`) is not read again: that command was read to its end, and
+// reading each mention to the end took time growing with the square of the line.
 func (c *Scan) mysql() {
 	s := c.S
-	for _, prog := range []string{"mysqldump", "mysql"} {
-		for _, p := range Programs(s, prog) {
-			c.mysqlPasswords(s[:commandEnd(s, p)], p)
+	end := 0
+	for _, at := range mysqlClients(s) {
+		if at < end {
+			continue
 		}
+		end = commandEnd(s, at)
+		c.mysqlPasswords(s[:end], at)
 	}
 }
 
-// commandEnd: the end of the command that starts at p: the first line break, `|`, `;` or `&` outside a
-// quoted argument closed on its line (`-e "use x; select 1" -pSECRET`), continuations joined.
+// mysqlClientPrefixes: what a MySQL or MariaDB client's name starts with (`mysql`, `mysqladmin`, `mysql_upgrade`,
+// `mysqlsh`, `mariadb-dump`, `mariabackup`); each reads its password options as mysql does.
+var mysqlClientPrefixes = []string{"mysql", "mariadb", "mariabackup", "xtrabackup"}
+
+// mysqlClients: where every word that starts with one of mysqlClientPrefixes starts, in order.
+func mysqlClients(s string) []int {
+	var out []int
+	low := lex.AsciiLower(s)
+	for _, prefix := range mysqlClientPrefixes {
+		for at := 0; ; {
+			k := strings.Index(low[at:], prefix)
+			if k < 0 {
+				break
+			}
+			p := at + k
+			at = p + 1
+			if !lex.WordBefore(s, p) {
+				out = append(out, p)
+			}
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// commandEnd: the end of the command that starts at p: the first line break, `;`, or `|` or `&` (not a
+// redirection's) outside a quoted argument closed on its line (`-e "use x; select 1" -pSECRET`), continuations joined.
 func commandEnd(s string, p int) int {
 	end := p
 	for end < len(s) {
@@ -328,8 +385,7 @@ func commandEnd(s string, p int) int {
 			end += n
 			continue
 		}
-		ch := s[end]
-		if ch == '\n' || ch == '|' || ch == ';' || ch == '&' {
+		if commandBreakAt(s, end) {
 			break
 		}
 		end = commandArgSkip(s, end)
@@ -337,14 +393,55 @@ func commandEnd(s string, p int) int {
 	return min(end, len(s))
 }
 
-// mysqlPasswords: hides what follows every blank and `-p` in seg from p on, to the value's end.
+// commandBreakAt: the byte at i ends a command: a line break, `;`, or a `|` or `&` that is no redirection's.
+func commandBreakAt(s string, i int) bool {
+	switch s[i] {
+	case '\n', ';':
+		return true
+	case '|':
+		return !lex.RedirectionPipe(s, i)
+	case '&':
+		return !lex.RedirectionAmp(s, i)
+	}
+	return false
+}
+
+// mysqlPasswords: hides each password option's value (mysqlPasswordAt) after a blank in seg from p on.
 func (c *Scan) mysqlPasswords(seg string, p int) {
 	for i := p; i+2 < len(seg); i++ {
-		if lex.IsSpaceByte(seg[i]) && seg[i+1] == '-' && seg[i+2] == 'p' {
-			v := i + 3
+		if !lex.IsSpaceByte(seg[i]) || seg[i+1] != '-' {
+			continue
+		}
+		if v, ok := mysqlPasswordAt(seg, i+1); ok {
 			c.hideValue(v, lex.ValueEnd(seg, v))
 		}
 	}
+}
+
+// mysqlValuedShort: the short options every MySQL client gives a value (user, host, database, socket, port). In a
+// group of short options the first one that takes a value takes the rest of the word, so a `p` after one of these
+// is part of its value (`-uapp`).
+const mysqlValuedShort = "uhDSP"
+
+// mysqlPasswordAt: where the password starts in the option whose dash is at d, as a MySQL client reads it: right after
+// the `p` of a short option group (`-pVALUE`, `-vpVALUE`), or after the `=` of `--password` or a prefix of it from
+// `--pa` (a client takes a prefix no other of its options shares; one that another option shares, as `--pager` and
+// `--parallel` do `--pa`, is hidden too), `--password1` to `--password3` too, perhaps behind `--loose-` or `--loose_`.
+// ok is false for any other option.
+func mysqlPasswordAt(s string, d int) (int, bool) {
+	if d+1 < len(s) && s[d+1] == '-' {
+		v := lex.MySQLLongPasswordAt(s, d+2)
+		return v, v >= 0
+	}
+	for j := d + 1; j < len(s) && (lex.IsLowerASCII(s[j]) || lex.IsUpperASCII(s[j])); j++ {
+		if s[j] == 'p' {
+			return j + 1, true
+		}
+		if strings.IndexByte(mysqlValuedShort, s[j]) >= 0 {
+			break
+		}
+	}
+	return 0, false
 }
 
 var secretSetRx = regexp.MustCompile(`(?i)\bsecrets? set\b`)

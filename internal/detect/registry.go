@@ -17,7 +17,7 @@ var Secrets = []Detector{
 	{gate.Named, (*Scan).named},
 	{gate.Heredoc, (*Scan).heredocs},
 	{gate.Colon, (*Scan).colon},
-	{gate.Flags, (*Scan).flags},
+	{gate.Flags, func(c *Scan) { c.withArgvView((*Scan).flags) }}, // a flag in a command or an argument list
 	{gate.Options, (*Scan).programOptions},
 	{gate.Headers, (*Scan).headers},
 	{gate.Bearer, (*Scan).bearer},

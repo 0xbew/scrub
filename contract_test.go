@@ -465,6 +465,26 @@ func TestAColonValueOutsideTheColonRulesIsHiddenAndRefused(t *testing.T) {
 		{"echo piped into --password-stdin", `echo "Kq9Lm2Pw7Xc" | docker login -u ci --password-stdin`, "Kq9Lm2Pw7Xc"},           // gitleaks:allow (synthetic)
 		{"echo piped, a credential led by dashes", "echo -n --Kq9Lm2Pw7Xc | docker login --password-stdin", "Kq9Lm2Pw7Xc"},        // gitleaks:allow (synthetic)
 		{"printf piped, a credential in echo's option letters", "printf '%s' -nEeEnEEn | docker login --password-stdin", "-nEeEnEEn"},
+		// A redirection's `&` (`2>&1`, `&>f`) ended the command for every reader of its arguments, so what followed was sent.
+		{"git config, a redirection before the value", "git config credential.password &>/dev/null Kq9Lm2Pw7Xc", "Kq9Lm2Pw7Xc"},    // gitleaks:allow (synthetic)
+		{"bundle config, a redirection before the host", "bundle config set 2>&1 gems.example.test ci:Kq9Lm2Pw7Xc", "Kq9Lm2Pw7Xc"}, // gitleaks:allow (synthetic)
+		{"redis-cli -a after a redirection", "redis-cli -h cache.example.test 2>&1 -a Kq9Lm2Pw7Xc", "Kq9Lm2Pw7Xc"},                 // gitleaks:allow (synthetic)
+		{"curl -u after a redirection", "curl -s 2>&1 -u ci:Kq9Lm2Pw7Xc https://api.example.test", "Kq9Lm2Pw7Xc"},                  // gitleaks:allow (synthetic)
+		{"mysql -p after a redirection", "mysql -h db.example.test 2>&1 -uroot -pKq9Lm2Pw7Xc app", "Kq9Lm2Pw7Xc"},                  // gitleaks:allow (synthetic)
+		// Only mysql and mysqldump were read: another MySQL client's password after a positional argument was sent.
+		{"mysqladmin -p after its subcommand", "mysqladmin status -uroot -pKq9Lm2Pw7Xc", "Kq9Lm2Pw7Xc"}, // gitleaks:allow (synthetic)
+		{"mariadb-dump -p after the database", "mariadb-dump app -uroot -pKq9Lm2Pw7Xc", "Kq9Lm2Pw7Xc"},  // gitleaks:allow (synthetic)
+		{"mysql -p in a short option group", "mysql app -uroot -vpKq9Lm2Pw7Xc", "Kq9Lm2Pw7Xc"},          // gitleaks:allow (synthetic)
+		{"mysqladmin --password prefix", "mysqladmin status --passwo=Kq9Lm2Pw7Xc", "Kq9Lm2Pw7Xc"},       // gitleaks:allow (synthetic)
+		{"mydumper -p and the value apart", "mydumper -B app -u root -p Kq9Lm2Pw7Xc", "Kq9Lm2Pw7Xc"},    // gitleaks:allow (synthetic)
+		// An option written as an element of an argument list: every reader read shell words only.
+		{"mysqladmin -p in an exec-form healthcheck", `test: ["CMD", "mysqladmin", "ping", "-pKq9Lm2Pw7Xc"]`, "Kq9Lm2Pw7Xc"},      // gitleaks:allow (synthetic)
+		{"redis-cli -a in a list over lines", "cmd = [\n    \"redis-cli\",\n    \"-a\",\n    \"Kq9Lm2Pw7Xc\",\n]", "Kq9Lm2Pw7Xc"}, // gitleaks:allow (synthetic)
+		{"curl -u in a nested list", `execFile("curl", ["-u", "ci:Kq9Lm2Pw7Xc", "https://api.example.test"])`, "Kq9Lm2Pw7Xc"},     // gitleaks:allow (synthetic)
+		{"git config in a list", `subprocess.run(["git", "config", "credential.password", "Kq9Lm2Pw7Xc"])`, "Kq9Lm2Pw7Xc"},        // gitleaks:allow (synthetic)
+		{"docker login -p in a YAML flow sequence", "command: [docker, login, -p, Kq9Lm2Pw7Xc]", "Kq9Lm2Pw7Xc"},                   // gitleaks:allow (synthetic)
+		{"--password in a YAML flow sequence", "command: [app, --password, Kq9Lm2Pw7Xc]", "Kq9Lm2Pw7Xc"},                          // gitleaks:allow (synthetic)
+		{"redis-cli -a, then lists joined by +", `cmd = ["redis-cli", "-a"] + ["Kq9Lm2Pw7Xc"]`, "Kq9Lm2Pw7Xc"},                    // gitleaks:allow (synthetic)
 	}
 	for _, c := range cases {
 		assertHidden(t, c.name, c.in, c.body, d)
