@@ -110,8 +110,7 @@ func sqlQuoteEnd(s string, j int, q byte) int {
 // word `VALUES` or `PASSWORD`.
 func (c *Scan) identifiedByValueAt(v int) {
 	s := c.S
-	up := strings.ToUpper(s[v:])
-	if (strings.HasPrefix(up, "VALUES") && !lex.IsWordAt(s, v+6)) || (strings.HasPrefix(up, "PASSWORD") && !lex.IsWordAt(s, v+8)) {
+	if (lex.UpperHasPrefix(s[v:], "VALUES") && !lex.IsWordAt(s, v+6)) || (lex.UpperHasPrefix(s[v:], "PASSWORD") && !lex.IsWordAt(s, v+8)) {
 		return
 	}
 	e := v

@@ -18,7 +18,7 @@ func TestValueExtents(t *testing.T) {
 		// bash: an escaped space continues the word.
 		{"escaped space", func() int { return lex.ValueEnd(`ab\ cd x`, 0) }, 6},
 		// An object literal's value ends before the `}` that closes the literal.
-		{"flow words", func() int { return colonWords("ab Vq7zLmQ}", 0, true, false) }, 11},
+		{"flow words", func() int { return (&Scan{S: "ab Vq7zLmQ}"}).colonWords(0, true, false) }, 11},
 		// A double-quoted string honours its escapes to the closing quote on its line.
 		{"dq escapes", func() int { return lex.DqEndLine(`"a\"b" c`, 0) }, 6},
 		// A `]` inside a string does not close the array (review finding: the element after it

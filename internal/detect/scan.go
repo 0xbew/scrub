@@ -17,6 +17,13 @@ type Scan struct {
 	// readings at the end of code() (litMerge).
 	lits    [2][]litSpan
 	litRule int
+	lines   lex.LineIndex
+	// colonRuns: colonWords' reads, by whether in an object literal (flow) and glued (tight) (colonRun).
+	colonRuns [2][2]lex.WordRun
+	contLines lex.LineRead
+	flowEnds  lex.Steps
+	// headerEnds: hwordEnd's last read, outside a cookie and in one.
+	headerEnds [2]lex.Steps
 }
 
 func (c *Scan) Hide(a, b int, k span.Kind) {
@@ -68,6 +75,17 @@ func ContLineEnd(s string, i int) int {
 		}
 		return le
 	}
+}
+
+// contLineEnd: ContLineEnd(c.S, v), read once for each header of one long line.
+func (c *Scan) contLineEnd(v int) int { return c.contLines.End(c.S, v, ContLineEnd) }
+
+// valueEndFlow: lex.ValueEndFlow(c.S, i), read once for the glued values of one long word (continued lines joined).
+func (c *Scan) valueEndFlow(i int) int {
+	if end, ok := c.flowEnds.Ended(i); ok {
+		return end
+	}
+	return lex.ValueEndFlowSteps(c.S, i, &c.flowEnds)
 }
 
 // hideWords hides s[a:b], a value read to a closing quote or a stop word, unless it is

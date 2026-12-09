@@ -1,7 +1,6 @@
 package audit
 
 import (
-	"slices"
 	"strings"
 
 	"github.com/0xbew/scrub/internal/detect"
@@ -51,31 +50,19 @@ func (a *auditor) hostPasswords(args []int) {
 	}
 }
 
-// keyArgs: for each command of program in s, its arguments after the first one that is sub (its keys and values).
-// A mention that is an argument of the command before it is skipped (readBefore).
+// keyArgs: for each command of program in s that no command before it already read (lex.CommandsAt), its arguments
+// after the first one that is sub (its keys and values).
 func keyArgs(s, program, sub string) [][]int {
 	var out [][]int
-	var prev []int
-	for _, p := range detect.Programs(s, program) {
-		if readBefore(prev, p) {
-			continue
-		}
-		prev = detect.CommandArgs(s, p, program)
-		for i, at := range prev {
+	for _, args := range lex.CommandsAt(s, program, detect.Programs(s, program)) {
+		for i, at := range args {
 			if crudeWord(s, at) == sub {
-				out = append(out, prev[i+1:])
+				out = append(out, args[i+1:])
 				break
 			}
 		}
 	}
 	return out
-}
-
-// readBefore: the mention at p is an argument of the command read before it (prev, its arguments): that command's
-// arguments already hold its own, and one long line repeating the command stays linear.
-func readBefore(prev []int, p int) bool {
-	_, found := slices.BinarySearch(prev, p)
-	return found
 }
 
 // crudeWord: the argument at at, read with the audit's own extent, its quotes trimmed.
@@ -138,7 +125,7 @@ func (a *auditor) pipedEchoes(lo, hi int) {
 		// The first mention's words run to the pipe, so they hold every later one's.
 		if ps := detect.Programs(head, prog); len(ps) > 0 {
 			p := ps[0]
-			args := detect.CommandArgs(head, p, prog)
+			args := lex.CommandArgs(head, p, prog)
 			words := make([]string, len(args))
 			for i, at := range args {
 				// The whole quoted span, not crudeWord's first word: echo prints `"-n Kq9Lm2"` as it is.

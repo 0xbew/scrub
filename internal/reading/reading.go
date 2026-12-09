@@ -1,6 +1,7 @@
 package reading
 
 import (
+	"slices"
 	"unicode/utf8"
 )
 
@@ -18,7 +19,17 @@ type Reading struct {
 	// run together: shapes and long runs are not read here (the json reading has them apart).
 	Joined bool
 	Src    string // the source text the offsets point into
+	order  spanOrder
 }
+
+// spanOrder: whether a reading's Lo and Hi never decrease, unread until Source first asks.
+type spanOrder uint8
+
+const (
+	orderUnread spanOrder = iota
+	orderSorted
+	orderUnsorted
+)
 
 type readingKind uint8
 
@@ -99,6 +110,9 @@ func (r *Reading) Source(a, b int) (int, int) {
 		return 0, 0
 	}
 	lo, hi := int(r.Lo[a]), int(r.Hi[b-1])
+	if r.inOrder() {
+		return lo, hi
+	}
 	for i := a; i < b; i++ {
 		if int(r.Lo[i]) < lo {
 			lo = int(r.Lo[i])
@@ -108,6 +122,18 @@ func (r *Reading) Source(a, b int) (int, int) {
 		}
 	}
 	return lo, hi
+}
+
+// inOrder: Lo and Hi never decrease, so a span's first byte has its lowest Lo and its last byte its highest Hi.
+// Read once, on the first call: a reading is not changed once it is read.
+func (r *Reading) inOrder() bool {
+	if r.order == orderUnread {
+		r.order = orderUnsorted
+		if slices.IsSorted(r.Lo) && slices.IsSorted(r.Hi) {
+			r.order = orderSorted
+		}
+	}
+	return r.order == orderSorted
 }
 
 // unescape removes one level of backslash escaping: `\x` becomes `x`, and `x` maps to the

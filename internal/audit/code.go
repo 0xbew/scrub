@@ -240,8 +240,7 @@ func (a *auditor) sqlKeyAt(v int) {
 // or `PASSWORD`, when live.
 func (a *auditor) identifiedByAt(v int) {
 	s := a.s
-	up := strings.ToUpper(s[v:])
-	if strings.HasPrefix(up, "VALUES") || strings.HasPrefix(up, "PASSWORD") {
+	if lex.UpperHasPrefix(s[v:], "VALUES") || lex.UpperHasPrefix(s[v:], "PASSWORD") {
 		return
 	}
 	e := v

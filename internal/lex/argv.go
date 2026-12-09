@@ -52,7 +52,7 @@ type argvOut struct {
 	// ends: the closers written as line breaks of the lists read inside the list being read, which become blanks
 	// when that list is written too: a nested list's words go on its parent's command.
 	ends []int
-	// joinedTo: the opener of the list the last list read is joined to by a `+` (argvJoin); 0 when none is.
+	// joinedTo: the opener of the list the last list read is joined to (argvJoin); 0 when none is.
 	joinedTo int
 }
 
@@ -138,12 +138,13 @@ func (r *argvReader) list(open, depth int) (int, bool) {
 		join = argvJoin(s, closer)
 	}
 	listed := argvListed(s[open], l, join >= 0 || joinedBefore)
+	r.out.joinedTo = 0
 	if listed {
 		r.write(open, closer, join, l, mark)
+		r.out.joinedTo = max(join, 0) // a list joined to what is no argument list is none (`time()\nrow.append("…")`)
 	} else {
 		r.out.ends = r.out.ends[:mark]
 	}
-	r.out.joinedTo = max(join, 0)
 	if closer >= 0 {
 		return closer + 1, listed
 	}
@@ -170,8 +171,8 @@ func (r *argvReader) element(l *argvList, open byte, i, depth int) int {
 // array, a YAML flow sequence) commas separate them; in `( )` (a call's arguments, a shell array) two are quoted
 // strings or argument lists, as a program's name is, so a prose aside is none; and in `{ }` (Go's `[]string{…}`)
 // commas separate them, two are quoted strings and none is a mapping's key, so an object, a dict or a block of code
-// is none. A `[ ]` or `( )` joined to another list by a `+` (joined) needs one element, a quoted one in `( )`:
-// `["redis-cli"] + ["-a"] + ["…"]`.
+// is none. A `[ ]` or `( )` joined to another argument list (joined: by a `+`, a method or a statement, argvJoin)
+// needs one element, a quoted one in `( )`: `["redis-cli"] + ["-a"] + ["…"]`, `cmd.append("…")`.
 func argvListed(open byte, l argvList, joined bool) bool {
 	need := 2
 	if joined && open != '{' {
@@ -219,9 +220,9 @@ func (r *argvReader) plain(i, depth int) (end int, wrote bool) {
 }
 
 // write puts the argument list l, opened at open and closed at closer (-1: the text ended it), into the view; the
-// closers of the lists written inside it since mark (out.ends) become blanks. A list a `+` joins to it at join (-1:
-// none) goes on its command: its closer and all up to join, the `+` too, are blanks, or a reader takes the `+` as
-// `-a`'s value in `["redis-cli", "-a"] + ["…"]`.
+// closers of the lists written inside it since mark (out.ends) become blanks. A list joined to it at join (-1:
+// none) goes on its command: its closer and all up to join (the `+`, `.concat(`, `cmd +=`) are blanks, or a reader
+// takes the `+` as `-a`'s value in `["redis-cli", "-a"] + ["…"]`.
 func (r *argvReader) write(open, closer, join int, l argvList, mark int) {
 	if r.out.view == nil {
 		r.out.view = []byte(r.out.s)
@@ -278,55 +279,6 @@ func argvLineHead(s string, i int) bool {
 		i--
 	}
 	return i == 0 || s[i-1] == '\n' || s[i-1] == '\r'
-}
-
-// argvJoin: the opener of the list a `+` joins to the one whose closer is at k (`["redis-cli"] + ["-a", "…"]`), with
-// blanks, line breaks and continuations around the `+` (Black's `    + ["…"]`, or `\n    + [\"…\"]` in a JSON
-// string), and through brackets that only group it (`+ (\n    ["…"]\n)`), which the gap blanks too; -1 when none
-// is joined. A `+` that opens a line joins none: in a diff it is the line's mark.
-func argvJoin(s string, k int) int {
-	p := argvSkipGap(s, k+1)
-	if p >= len(s) || s[p] != '+' || argvLineStart(s, p) {
-		return -1
-	}
-	j := argvSkipGap(s, p+1)
-	for j < len(s) && s[j] == '(' {
-		g := argvSkipGap(s, j+1)
-		if g >= len(s) || !argvOpener(s[g]) {
-			break
-		}
-		j = g
-	}
-	if j < len(s) && argvOpener(s[j]) {
-		return j
-	}
-	return -1
-}
-
-// argvSkipGap: past the blanks, line breaks (escaped ones too) and continuations from i.
-func argvSkipGap(s string, i int) int {
-	for i < len(s) {
-		if n := ContAt(s, i); n > 0 {
-			i += n
-		} else if IsSpaceByte(s[i]) {
-			i++
-		} else if argvEscapedBlank(s, i) {
-			i += 2
-		} else {
-			break
-		}
-	}
-	return i
-}
-
-// argvEscapedBlank: an escaped line break or tab at i (`\n`, `\t`: code held in a JSON string).
-func argvEscapedBlank(s string, i int) bool {
-	return s[i] == '\\' && i+1 < len(s) && strings.IndexByte("nrt", s[i+1]) >= 0
-}
-
-// argvLineStart: a line break, escaped or not, stands right before i.
-func argvLineStart(s string, i int) bool {
-	return s[i-1] == '\n' || s[i-1] == '\r' || i >= 2 && s[i-2] == '\\' && (s[i-1] == 'n' || s[i-1] == 'r')
 }
 
 // argvElementLine: the line after the line break at k is blank or opens, after blanks, as a list's element or its

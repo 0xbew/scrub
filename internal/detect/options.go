@@ -10,53 +10,6 @@ import (
 
 // --- program options (R2) ----------------------------------------------------------------
 
-// CommandArgs: positions after a space or tab inside the command that starts at p, up to
-// an unquoted `|` `;` `&` or the line end (continuations join), quoted arguments read whole. A redirection's `&` or
-// `|` (`2>&1`, `&>f`, `>|f`) ends no command, so the arguments after it are read too.
-func CommandArgs(s string, p int, program string) []int {
-	var out []int
-	i := p + len(program)
-	for i < len(s) {
-		if n := lex.ContAt(s, i); n > 0 {
-			i += n
-			continue
-		}
-		if commandBreakAt(s, i) {
-			break
-		}
-		if (i == 0 || s[i-1] == ' ' || s[i-1] == '\t' || (i >= 2 && s[i-1] == '\n' && s[i-2] == '\\')) && i > p {
-			out = append(out, i)
-		}
-		i = commandArgSkip(s, i)
-	}
-	return out
-}
-
-// commandArgSkip: where reading goes on after the byte at i of a command: past an escaped
-// byte, or past a quoted argument closed on its line, else the next byte.
-func commandArgSkip(s string, i int) int {
-	switch s[i] {
-	case '\\':
-		i += 2
-	case '\'':
-		if k := strings.IndexByte(s[i+1:lex.LineEnd(s, i+1)], '\''); k >= 0 {
-			i += k + 2
-		} else {
-			i++
-		}
-	case '"':
-		e := lex.DqEndLine(s, i)
-		if e > i+1 && s[e-1] == '"' {
-			i = e
-		} else {
-			i++
-		}
-	default:
-		i++
-	}
-	return i
-}
-
 // Programs: every mention of a program, at a word boundary.
 func Programs(s, program string) []int {
 	var out []int
@@ -114,17 +67,12 @@ func (c *Scan) withArgvView(read func(*Scan)) {
 func (c *Scan) commandOptions() {
 	s := c.S
 	for _, po := range PasswordOptions {
-		// A mention that is an argument of the command before it was read with that command (commandsOf).
-		var prev []int
-		for _, p := range Programs(s, po.Program) {
-			if po.leftDash && p > 0 && s[p-1] == '-' {
-				continue
-			}
-			if _, found := slices.BinarySearch(prev, p); found {
-				continue
-			}
-			prev = CommandArgs(s, p, po.Program)
-			for _, a := range prev {
+		mentions := Programs(s, po.Program)
+		if po.leftDash {
+			mentions = slices.DeleteFunc(mentions, func(p int) bool { return p > 0 && s[p-1] == '-' })
+		}
+		for _, args := range lex.CommandsAt(s, po.Program, mentions) {
+			for _, a := range args {
 				c.hideOptionValue(po, a)
 			}
 		}
@@ -308,7 +256,7 @@ func opensslValueAt(s string, k int) int {
 // hideOpensslPass: hides the password of a `pass:` value at v, quoted or bare.
 func (c *Scan) hideOpensslPass(v int) {
 	s := c.S
-	if (s[v] == '"' || s[v] == '\'') && strings.HasPrefix(strings.ToLower(s[v+1:]), "pass:") {
+	if (s[v] == '"' || s[v] == '\'') && lex.LowerHasPrefix(s[v+1:], "pass:") {
 		end := lex.DqEndLine(s, v)
 		if s[v] == '\'' {
 			end = lex.SqEnd(s, v)
@@ -320,7 +268,7 @@ func (c *Scan) hideOpensslPass(v int) {
 		c.hideValue(v+6, body)
 		return
 	}
-	if strings.HasPrefix(strings.ToLower(s[v:]), "pass:") {
+	if lex.LowerHasPrefix(s[v:], "pass:") {
 		w := SkipConts(s, v+5)
 		c.hideValue(w, lex.ValueEnd(s, w))
 	}
@@ -346,7 +294,7 @@ func (c *Scan) mysql() {
 		if at < end {
 			continue
 		}
-		end = commandEnd(s, at)
+		end = lex.CommandEnd(s, at)
 		c.mysqlPasswords(s[:end], at)
 	}
 }
@@ -374,36 +322,6 @@ func mysqlClients(s string) []int {
 	}
 	slices.Sort(out)
 	return out
-}
-
-// commandEnd: the end of the command that starts at p: the first line break, `;`, or `|` or `&` (not a
-// redirection's) outside a quoted argument closed on its line (`-e "use x; select 1" -pSECRET`), continuations joined.
-func commandEnd(s string, p int) int {
-	end := p
-	for end < len(s) {
-		if n := lex.ContAt(s, end); n > 0 {
-			end += n
-			continue
-		}
-		if commandBreakAt(s, end) {
-			break
-		}
-		end = commandArgSkip(s, end)
-	}
-	return min(end, len(s))
-}
-
-// commandBreakAt: the byte at i ends a command: a line break, `;`, or a `|` or `&` that is no redirection's.
-func commandBreakAt(s string, i int) bool {
-	switch s[i] {
-	case '\n', ';':
-		return true
-	case '|':
-		return !lex.RedirectionPipe(s, i)
-	case '&':
-		return !lex.RedirectionAmp(s, i)
-	}
-	return false
 }
 
 // mysqlPasswords: hides each password option's value (mysqlPasswordAt) after a blank in seg from p on.
@@ -446,11 +364,16 @@ func mysqlPasswordAt(s string, d int) (int, bool) {
 
 var secretSetRx = regexp.MustCompile(`(?i)\bsecrets? set\b`)
 
-// secretSet: `secret set NAME ... --body VALUE` / `-b VALUE` / `-bVALUE`.
+// secretSet: `secret set NAME ... --body VALUE` / `-b VALUE` / `-bVALUE`, to the line's end. A match before the end
+// of the line read for the match before it is skipped: its line ends there too, so its options were read.
 func (c *Scan) secretSet() {
 	s := c.S
+	end := 0
 	for _, m := range secretSetRx.FindAllStringIndex(s, -1) {
-		end := contLineEnd(s, m[1])
+		if m[1] < end {
+			continue
+		}
+		end = contLineEnd(s, m[1])
 		for i := m[1]; i < end; i++ {
 			if k, ok := secretBodyAt(s, i); ok {
 				c.hideValue(k, lex.ValueEnd(s, k))

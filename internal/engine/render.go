@@ -181,18 +181,31 @@ func auditWordAt(s string, i int) (int, int) {
 }
 
 // spanMask: for each byte of s, the kinds of the spans that hide it.
+// Each kind counts the spans open at each byte, so spans running to one line's end cost their ends, not their lengths.
 func spanMask(s string, spans *span.Set) []uint16 {
-	mask := make([]uint16, len(s))
+	var opened [16][]int32 // per kind: +1 where a span starts, -1 where it ends; a uint16 mask holds 16 kinds
 	for _, sp := range spans.Spans {
-		lo, hi := sp.Lo, sp.Hi
-		if lo < 0 {
-			lo = 0
+		lo, hi := max(sp.Lo, 0), min(sp.Hi, len(s))
+		if lo >= hi {
+			continue
 		}
-		if hi > len(s) {
-			hi = len(s)
+		if opened[sp.Kind] == nil {
+			opened[sp.Kind] = make([]int32, len(s)+1)
 		}
-		for i := lo; i < hi; i++ {
-			mask[i] |= 1 << sp.Kind
+		opened[sp.Kind][lo]++
+		opened[sp.Kind][hi]--
+	}
+	mask := make([]uint16, len(s))
+	for k, d := range opened {
+		if d == nil {
+			continue
+		}
+		open := int32(0)
+		for i := range mask {
+			open += d[i]
+			if open > 0 {
+				mask[i] |= 1 << k
+			}
 		}
 	}
 	return mask

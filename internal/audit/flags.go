@@ -135,6 +135,8 @@ func (a *auditor) withArgvView(read func(*auditor)) {
 	if view, ok := lex.ArgvView(a.s); ok {
 		v := *a
 		v.s = view
+		// a's index and reads are of a's text
+		v.lines, v.valueEnds, v.contLines, v.runFrom, v.runTo = lex.LineIndex{}, lex.WordRun{}, lex.LineRead{}, 0, 0
 		read(&v)
 	}
 }
@@ -150,15 +152,10 @@ func (a *auditor) commandOptions() {
 	a.configSets()
 }
 
-// eachArg: read on each argument of each command of program, once (readBefore).
+// eachArg: read on each argument of each command of program that no command before it already read (lex.CommandsAt).
 func (a *auditor) eachArg(program string, read func(at int)) {
-	var prev []int
-	for _, p := range detect.Programs(a.s, program) {
-		if readBefore(prev, p) {
-			continue
-		}
-		prev = detect.CommandArgs(a.s, p, program)
-		for _, at := range prev {
+	for _, args := range lex.CommandsAt(a.s, program, detect.Programs(a.s, program)) {
+		for _, at := range args {
 			read(at)
 		}
 	}
@@ -253,7 +250,7 @@ func (a *auditor) opensslPasses() {
 		if v < len(s) && (s[v] == '"' || s[v] == '\'') {
 			v++
 		}
-		if strings.HasPrefix(strings.ToLower(s[v:]), "pass:") {
+		if lex.LowerHasPrefix(s[v:], "pass:") {
 			lo, hi := lex.CrudeValue(s, detect.SkipConts(s, v+5))
 			if live(s[lo:hi]) {
 				a.hitAt("secret:flag-value", lo, hi)

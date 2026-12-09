@@ -485,6 +485,14 @@ func TestAColonValueOutsideTheColonRulesIsHiddenAndRefused(t *testing.T) {
 		{"docker login -p in a YAML flow sequence", "command: [docker, login, -p, Kq9Lm2Pw7Xc]", "Kq9Lm2Pw7Xc"},                   // gitleaks:allow (synthetic)
 		{"--password in a YAML flow sequence", "command: [app, --password, Kq9Lm2Pw7Xc]", "Kq9Lm2Pw7Xc"},                          // gitleaks:allow (synthetic)
 		{"redis-cli -a, then lists joined by +", `cmd = ["redis-cli", "-a"] + ["Kq9Lm2Pw7Xc"]`, "Kq9Lm2Pw7Xc"},                    // gitleaks:allow (synthetic)
+		{"redis-cli -a, then cmd += on the next line", "cmd = [\"redis-cli\", \"-a\"]\ncmd += [\"Kq9Lm2Pw7Xc\"]", "Kq9Lm2Pw7Xc"},  // gitleaks:allow (synthetic)
+		{"redis-cli, then cmd.extend", "cmd = [\"redis-cli\"]\ncmd.extend([\"-a\", \"Kq9Lm2Pw7Xc\"])", "Kq9Lm2Pw7Xc"},             // gitleaks:allow (synthetic)
+		{"redis-cli -a, then .concat", `const args = ["redis-cli", "-a"].concat(["Kq9Lm2Pw7Xc"]);`, "Kq9Lm2Pw7Xc"},                // gitleaks:allow (synthetic)
+		{"redis-cli -a, a comment line, then +", "cmd = (\n    [\"redis-cli\", \"-a\"]\n    # the password\n    + [\"Kq9Lm2Pw7Xc\"]\n)",
+			"Kq9Lm2Pw7Xc"}, // gitleaks:allow (synthetic)
+		{"redis-cli -a, Black's + behind a diff's mark in JSON",
+			`{"diff": "+cmd = (\n+    [\"redis-cli\", \"-a\"]\n+    + [\"Kq9Lm2Pw7Xc\"]\n+)"}`, "Kq9Lm2Pw7Xc"}, // gitleaks:allow (synthetic)
+		{"redis-cli -a in a builder chain", `Command::new("redis-cli").arg("-a").arg("Kq9Lm2Pw7Xc")`, "Kq9Lm2Pw7Xc"}, // gitleaks:allow (synthetic)
 	}
 	for _, c := range cases {
 		assertHidden(t, c.name, c.in, c.body, d)

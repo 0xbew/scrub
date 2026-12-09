@@ -14,31 +14,45 @@ var FixedHeaders = []string{"proxy-authorization", "authorization", "x-api-key",
 	"x-goog-api-key", "cookie"}
 
 // hwordEnd: a header value's word: not a space, quote or backslash, except a backslash
-// run before a space; continuations join.
-func hwordEnd(s string, i int, cookie bool) int {
+// run before a space; continuations join. A read from a byte the last read stood on ends where it did (lex.Steps),
+// unless it starts at a continuation, which only a word already begun joins: each header of one long word reads it once.
+func (c *Scan) hwordEnd(i int, cookie bool) int {
+	s := c.S
+	steps := &c.headerEnds[0]
+	if cookie {
+		steps = &c.headerEnds[1]
+	}
+	if lex.ContAt(s, i) == 0 {
+		if end, ok := steps.Ended(i); ok {
+			return end
+		}
+	}
+	steps.Start(i)
 	j := i
 	for j < len(s) {
 		if n := lex.ContAt(s, j); n > 0 && j > i {
 			if k := joinedAfterConts(s, j); k >= 0 {
+				steps.Jump(j, k)
 				j = k
 				continue
 			}
-			return j
+			return steps.End(j)
 		}
 		ch := s[j]
 		if ch == '\\' {
 			if k := spacedBackslashEnd(s, j); k >= 0 {
+				steps.Jump(j, k)
 				j = k
 				continue
 			}
-			return j
+			return steps.End(j)
 		}
 		if lex.IsSpaceByte(ch) || ch == '"' || ch == '\'' || (cookie && ch == ';') {
-			return j
+			return steps.End(j)
 		}
 		j++
 	}
-	return j
+	return steps.End(j)
 }
 
 // joinedAfterConts: where a header word goes on after the continuations at j: the byte after
@@ -325,11 +339,11 @@ func (c *Scan) headerValue(q, ne int, h string, fixed bool) {
 	}
 	switch h {
 	case "cookie":
-		c.hideValue(v, cookieValueEnd(s, v))
+		c.hideValue(v, c.cookieValueEnd(v))
 	case "authorization", "proxy-authorization":
-		c.hideValue(v, authorizationValueEnd(s, v))
+		c.hideValue(v, c.authorizationValueEnd(v))
 	default:
-		c.hideValue(v, headerWordValueEnd(s, v, fixed))
+		c.hideValue(v, c.headerWordValueEnd(v, fixed))
 	}
 }
 
@@ -357,8 +371,8 @@ func (c *Scan) quotedHeaderValue(ne, v int, open string) {
 // read as the literal's next fields, so the value runs to the line end. Reports whether it hid that value.
 func (c *Scan) objectLiteralHeader(q, v int, open string, fixed bool) bool {
 	s := c.S
-	if _, flow, tight := colonContext(s, q); fixed && (flow || tight) && open == "" {
-		le := ContLineEnd(s, v)
+	if _, flow, tight := c.colonContext(q); fixed && (flow || tight) && open == "" {
+		le := c.contLineEnd(v)
 		if le > v && !lex.OnlyPlaceholders(s[v:le]) {
 			c.Hide(v, le, span.KindSecret)
 			return true
@@ -368,11 +382,12 @@ func (c *Scan) objectLiteralHeader(q, v int, open string, fixed bool) bool {
 }
 
 // cookieValueEnd: where a cookie header's value at v ends: its words joined by `;`.
-func cookieValueEnd(s string, v int) int {
-	end := hwordEnd(s, v, true)
+func (c *Scan) cookieValueEnd(v int) int {
+	s := c.S
+	end := c.hwordEnd(v, true)
 	for end < len(s) && s[end] == ';' {
 		k := lex.SkipBlanksConts(s, end+1)
-		e := hwordEnd(s, k, true)
+		e := c.hwordEnd(k, true)
 		if e == k {
 			end++
 			break
@@ -384,20 +399,29 @@ func cookieValueEnd(s string, v int) int {
 
 // authorizationValueEnd: where an authorization header's value at v ends: a word, and the word after an auth
 // scheme.
-func authorizationValueEnd(s string, v int) int {
-	end := hwordEnd(s, v, false)
+func (c *Scan) authorizationValueEnd(v int) int {
+	s := c.S
+	end := c.hwordEnd(v, false)
+	if end-v > maxSchemeWord {
+		return end
+	}
 	word := strings.ToLower(s[v:end])
 	if lex.AuthSchemes[word] || word == "aws4-hmac-sha256" {
 		k := v + len(word)
 		sep := schemeSepEnd(s, k)
 		if sep > k {
-			if e := hwordEnd(s, sep, false); e > sep {
+			if e := c.hwordEnd(sep, false); e > sep {
 				end = e
 			}
 		}
 	}
 	return end
 }
+
+// maxSchemeWord: the longest word that may lowercase to an authorization scheme: a character lowercases to at least
+// one byte from at most four, so a longer word is never lowercased (a word read to a long line's end would be, at every
+// header on it).
+const maxSchemeWord = 4 * len("aws4-hmac-sha256")
 
 // schemeSepEnd: past the blanks, escaped spaces and continuations from k.
 func schemeSepEnd(s string, k int) int {
@@ -422,15 +446,16 @@ func schemeSepEnd(s string, k int) int {
 
 // headerWordValueEnd: where any other header's value at v ends: a word, and for a credential's name (not
 // fixed) the word after an auth scheme.
-func headerWordValueEnd(s string, v int, fixed bool) int {
-	end := hwordEnd(s, v, false)
-	if !fixed && lex.AuthSchemes[strings.ToLower(s[v:end])] {
+func (c *Scan) headerWordValueEnd(v int, fixed bool) int {
+	s := c.S
+	end := c.hwordEnd(v, false)
+	if !fixed && lex.IsAuthScheme(s[v:end]) {
 		k := lex.SkipBlanks(s, end)
 		if strings.HasPrefix(s[k:], `\ `) {
 			k += 2
 		}
 		if k > end {
-			if e := hwordEnd(s, k, false); e > k {
+			if e := c.hwordEnd(k, false); e > k {
 				end = e
 			}
 		}

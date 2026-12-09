@@ -3,6 +3,7 @@
 package lex
 
 import (
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -100,6 +101,66 @@ func LineEnd(s string, i int) int {
 
 func LineStart(s string, i int) int {
 	return strings.LastIndexByte(s[:i], '\n') + 1
+}
+
+// LineIndex answers, for one text read at every colon of a long line, what would read back to the line's start
+// each time. The line breaks and quotes are found once and then searched; a line's head is read once per line.
+// Every call on one LineIndex passes the same text.
+type LineIndex struct {
+	at             [3][]int // where each of indexed's bytes stands, in order
+	built          bool
+	headLS, headTo int // the line HeadOnly last read: its start, and where its run of head bytes ends
+	headSet        bool
+}
+
+const indexed = "\n\"'"
+
+// LineStart is LineStart(s, i).
+func (x *LineIndex) LineStart(s string, i int) int {
+	at := x.positions(s, '\n')
+	k, _ := slices.BinarySearch(at, i)
+	if k == 0 {
+		return 0
+	}
+	return at[k-1] + 1
+}
+
+// Count is strings.Count(s[i:j], string(b)).
+func (x *LineIndex) Count(s string, b byte, i, j int) int {
+	if strings.IndexByte(indexed, b) < 0 {
+		return strings.Count(s[i:j], string(b))
+	}
+	at := x.positions(s, b)
+	hi, _ := slices.BinarySearch(at, j)
+	lo, _ := slices.BinarySearch(at, i)
+	return hi - lo
+}
+
+// HeadOnly reports whether only blanks, diff markers and list dashes stand between the line start ls and q
+// (strings.Trim(s[ls:q], " \t+-") == "").
+func (x *LineIndex) HeadOnly(s string, ls, q int) bool {
+	if !x.headSet || x.headLS != ls {
+		j := ls
+		for j < len(s) && strings.IndexByte(" \t+-", s[j]) >= 0 {
+			j++
+		}
+		x.headLS, x.headTo, x.headSet = ls, j, true
+	}
+	return q <= x.headTo
+}
+
+func (x *LineIndex) positions(s string, b byte) []int {
+	if !x.built {
+		for i := 0; i < len(s); i++ {
+			switch s[i] {
+			case indexed[0], indexed[1], indexed[2]:
+				k := strings.IndexByte(indexed, s[i])
+				x.at[k] = append(x.at[k], i)
+			}
+		}
+		x.built = true
+	}
+	return x.at[strings.IndexByte(indexed, b)]
 }
 
 // dqEnd: a double-quoted part opening at i. Closed, it may span lines (escapes honoured);
@@ -231,22 +292,30 @@ func ValueEnd(s string, i int) int {
 
 // ValueEndFlow: an object literal's compact value (`{apiKey:"x"}`): quoted parts and
 // characters other than space `,` `;` `}` `]`.
-func ValueEndFlow(s string, i int) int {
+func ValueEndFlow(s string, i int) int { return ValueEndFlowSteps(s, i, nil) }
+
+// ValueEndFlowSteps is ValueEndFlow, keeping its steps in steps (a quoted part is a jump).
+func ValueEndFlowSteps(s string, i int, steps *Steps) int {
+	steps.Start(i)
 	j := i
 	for j < len(s) {
 		c := s[j]
 		switch {
-		case c == '"':
-			j = DqEndLine(s, j)
-		case c == '\'':
-			j = SqEndEsc(s, j)
+		case c == '"' || c == '\'':
+			from := j
+			if c == '"' {
+				j = DqEndLine(s, j)
+			} else {
+				j = SqEndEsc(s, j)
+			}
+			steps.Jump(from, j)
 		case IsSpaceByte(c) || c == ',' || c == ';' || c == '}' || c == ']':
-			return j
+			return steps.End(j)
 		default:
 			j++
 		}
 	}
-	return j
+	return steps.End(j)
 }
 
 // DqEndLine: `"(?:ESC|[^"\\\n])*"?`: to the closing quote or the line end.

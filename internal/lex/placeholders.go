@@ -110,6 +110,22 @@ func PlaceholderValue(v string) bool {
 
 var AuthSchemes = SetOf("bearer", "basic", "token", "digest", "negotiate", "ntlm", "ssws")
 
+// longestAuthScheme: the longest word in AuthSchemes, in bytes.
+var longestAuthScheme = func() int {
+	n := 0
+	for w := range AuthSchemes {
+		n = max(n, len(w))
+	}
+	return n
+}()
+
+// IsAuthScheme reports whether w lowercased is in AuthSchemes. A character lowercases to at least one byte from at most four, so a
+// word over four times the longest scheme's length is none and is never lowercased: a run read to a long line's end
+// would be, at every value on it.
+func IsAuthScheme(w string) bool {
+	return len(w) <= 4*longestAuthScheme && AuthSchemes[strings.ToLower(w)]
+}
+
 // AsciiLower lowercases A-Z only, so every offset into it is an offset into s (Unicode case
 // folding changes byte lengths, and a search in the folded text would aim at the wrong bytes).
 func AsciiLower(s string) string {

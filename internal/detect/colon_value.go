@@ -11,13 +11,13 @@ import (
 func (c *Scan) colonValue(name string, v int, flow, tight bool) {
 	s := c.S
 	if vocab.IsCredentialName(name) {
-		end := colonWords(s, v, flow, tight)
+		end := c.colonWords(v, flow, tight)
 		c.hideColonBody(v, end, true)
 		return
 	}
 	var end int
 	if tight {
-		end = lex.ValueEndFlow(s, v)
+		end = c.valueEndFlow(v)
 	} else {
 		end = lex.ValueEnd(s, v)
 	}

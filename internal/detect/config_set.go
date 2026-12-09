@@ -34,23 +34,10 @@ func (c *Scan) configSets() {
 	c.stdinSecrets()
 }
 
-// commandsOf: the arguments (CommandArgs) of each command of program in s, but none for a mention that is itself an
-// argument of the command before it (`git config k v git config k v` on one line): that command's arguments
-// already end with its own, and reading each again would take time growing with the square of the line.
-func commandsOf(s, program string) [][]int {
-	var out [][]int
-	var prev []int
-	for _, p := range Programs(s, program) {
-		if _, found := slices.BinarySearch(prev, p); found {
-			continue
-		}
-		prev = CommandArgs(s, p, program)
-		out = append(out, prev)
-	}
-	return out
-}
+// commandsOf: the arguments of each command of program in s that no command before it already read (lex.CommandsAt).
+func commandsOf(s, program string) [][]int { return lex.CommandsAt(s, program, Programs(s, program)) }
 
-// subArgs: the arguments (args, from CommandArgs) after the first one that is the subcommand sub; none when
+// subArgs: the arguments (args, from lex.CommandArgs) after the first one that is the subcommand sub; none when
 // no argument is.
 func subArgs(s string, args []int, sub string) []int {
 	at := slices.IndexFunc(args, func(a int) bool { return shellWord(s, a) == sub })
@@ -92,7 +79,7 @@ func (c *Scan) stdinSecrets() {
 	for _, prog := range []string{"echo", "printf"} {
 		for _, args := range commandsOf(s, prog) {
 			// With no argument there is nothing to hide; from its last one the command ends where it does from its start.
-			if len(args) == 0 || !pipesToStdinSecret(s, commandEnd(s, args[len(args)-1])) {
+			if len(args) == 0 || !pipesToStdinSecret(s, lex.CommandEnd(s, args[len(args)-1])) {
 				continue
 			}
 			words := make([]string, len(args))
@@ -116,7 +103,7 @@ func pipesToStdinSecret(s string, end int) bool {
 	if start < len(s) && s[start] == '&' { // `|&` pipes standard error too
 		start++
 	}
-	next := s[start:commandEnd(s, start)]
+	next := s[start:lex.CommandEnd(s, start)]
 	return slices.ContainsFunc(vocab.StdinSecretOptions, func(opt string) bool { return hasOptionWord(next, opt) })
 }
 

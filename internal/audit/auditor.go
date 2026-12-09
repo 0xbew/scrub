@@ -16,6 +16,11 @@ type auditor struct {
 	pct   bool
 	found map[string]bool
 	spans *span.Set // set when locating
+	lines lex.LineIndex
+	// The reads kept for s (lex.WordRun, lex.LineRead), and the last run runEnd read, s[runFrom:runTo].
+	valueEnds      lex.WordRun
+	contLines      lex.LineRead
+	runFrom, runTo int
 }
 
 func (a *auditor) hit(rule string) { a.found[rule] = true }
@@ -229,7 +234,7 @@ func (a *auditor) colonAt(p int) {
 	if v < len(s) && s[v] == '[' && !a.pct && arrayLive(s, v) {
 		a.hitAt("secret:json-field", v+1, arrayBodyEnd(s, v))
 	}
-	head, flow := colonPlace(s, q)
+	head, flow := a.colonPlace(q)
 	if !head && !flow {
 		return
 	}
@@ -254,7 +259,7 @@ func (a *auditor) valueBelow(name string, q, p int) {
 		if detect.IsTypeWord(s, v) || s[v] == '{' && lex.SchemeTagEnd(s, v) < 0 || detect.IsBlockIndicator(s, v) {
 			continue
 		}
-		if end := min(colonValueEnd(s, v), lex.LineEndBeforeCR(s, v)); live(s[v:end]) {
+		if end := min(a.colonValueEnd(v), lex.LineEndBeforeCR(s, v)); live(s[v:end]) {
 			a.hitAt("secret:colon-value", v, end)
 		}
 	}
@@ -302,9 +307,9 @@ func (a *auditor) jsonField(name string, v int) {
 
 // colonPlace: whether the name at q stands first on its line (head) or after `{` or `,` (flow), past blanks
 // and diff markers.
-func colonPlace(s string, q int) (bool, bool) {
-	ls := lex.LineStart(s, q)
-	head := strings.Trim(s[ls:q], " \t+-") == ""
+func (a *auditor) colonPlace(q int) (bool, bool) {
+	s := a.s
+	head := a.lines.HeadOnly(s, a.lines.LineStart(s, q), q)
 	j := q
 	for j > 0 && (s[j-1] == ' ' || s[j-1] == '\t' || s[j-1] == '+' || s[j-1] == '-') {
 		j--
@@ -327,37 +332,36 @@ func (a *auditor) colonValue(name string, w int, flow bool) {
 	}
 	// A known header's value in an object literal runs to the line end (its own `, k=v`).
 	if flow && isFixedHeader(name) {
-		if le := detect.ContLineEnd(s, w); live(s[w:le]) {
+		if le := a.contLines.End(s, w, detect.ContLineEnd); live(s[w:le]) {
 			a.hitAt("secret:colon-value", w, le)
 		}
 		return
 	}
-	end := colonValueEnd(s, w)
+	end := a.colonValueEnd(w)
 	if live(s[w:end]) {
 		a.hitAt("secret:colon-value", w, end)
 	}
 }
 
 // colonValueEnd: where a colon value at w ends: a value, then every word after a blank that is not a stop word.
-func colonValueEnd(s string, w int) int {
-	end := auditWordEnd(s, w, true)
-	for {
+func (a *auditor) colonValueEnd(w int) int {
+	s := a.s
+	return a.valueEnds.Stop(a.wordEnd(w, true), func(end int) int {
 		k := lex.SkipBlanks(s, end)
 		if k == end || k >= len(s) || detect.ColonStop(s, k) {
-			break
+			return end
 		}
-		e2 := auditWordEnd(s, k, false)
-		if e2 == k {
-			break
+		if e := a.wordEnd(k, false); e != k {
+			return e
 		}
-		end = e2
-	}
-	return end
+		return end
+	})
 }
 
-// auditWordEnd: `"..."?`, `'...'?`, or a run without a space, quote or `,` `;` `}` `]` past a scheme tag (`{SSHA}`);
+// wordEnd: `"..."?`, `'...'?`, or a run without a space, quote or `,` `;` `}` `]` past a scheme tag (`{SSHA}`);
 // the first word may be an auth scheme and the word after it.
-func auditWordEnd(s string, i int, first bool) int {
+func (a *auditor) wordEnd(i int, first bool) int {
+	s := a.s
 	if i >= len(s) {
 		return i
 	}
@@ -365,22 +369,30 @@ func auditWordEnd(s string, i int, first bool) int {
 		_, e := lex.CrudeValue(s, i)
 		return e
 	}
-	j := max(i, lex.SchemeTagEnd(s, i))
-	for j < len(s) && !lex.IsSpaceByte(s[j]) && strings.IndexByte("\"',;}]", s[j]) < 0 {
-		j++
-	}
-	if first && lex.AuthSchemes[strings.ToLower(s[i:j])] {
+	j := a.runEnd(max(i, lex.SchemeTagEnd(s, i)))
+	if first && lex.IsAuthScheme(s[i:j]) {
 		k := lex.SkipBlanks(s, j)
 		if k > j && k < len(s) {
-			e := k
-			for e < len(s) && !lex.IsSpaceByte(s[e]) && strings.IndexByte("\"',;}]", s[e]) < 0 {
-				e++
-			}
-			if e > k {
+			if e := a.runEnd(k); e > k {
 				return e
 			}
 		}
 	}
+	return j
+}
+
+// runEnd: where the run at i without a space, quote or `,` `;` `}` `]` ends. A run read from any of its bytes ends
+// where it does, so the last run read answers again for a byte in it: each glued value of one long word reads it once.
+func (a *auditor) runEnd(i int) int {
+	if a.runFrom <= i && i < a.runTo {
+		return a.runTo
+	}
+	s := a.s
+	j := i
+	for j < len(s) && !lex.IsSpaceByte(s[j]) && strings.IndexByte("\"',;}]", s[j]) < 0 {
+		j++
+	}
+	a.runFrom, a.runTo = i, j
 	return j
 }
 
