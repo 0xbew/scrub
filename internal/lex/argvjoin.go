@@ -46,7 +46,7 @@ func argvJoin(s string, k int) int {
 }
 
 // argvPlusJoin: the opener of the list the `+` at p joins (argvJoin); -1 when none follows it. A diff's mark may
-// stand at p, before Black's `+`, or open the list's row.
+// stand at p, before Black's `+`, or open the list's row, in a group too (`+ (\n+    ["…"]`).
 func argvPlusJoin(s string, p int) int {
 	j, _ := argvGap(s, p+1)
 	if j < len(s) && (s[j] == '+' && argvLineStart(s, p) || (s[j] == '+' || s[j] == '-') && argvLineStart(s, j)) {
@@ -54,6 +54,9 @@ func argvPlusJoin(s string, p int) int {
 	}
 	for j < len(s) && s[j] == '(' {
 		g, _ := argvGap(s, j+1)
+		if g < len(s) && (s[g] == '+' || s[g] == '-') && argvLineStart(s, g) {
+			g, _ = argvGap(s, g+1)
+		}
 		if g >= len(s) || !argvOpener(s[g]) {
 			break
 		}
@@ -128,6 +131,7 @@ func argvStatementJoin(s string, p int) int {
 // out), and since no list opens in a gap, no gap is walked from two lists' closers.
 func argvGap(s string, i int) (end int, broke bool) {
 	escaped := false // the last line break was escaped
+	quote := false   // only blanks, `>` and list markers stand since the last line break: a quoted or listed diff's prefix
 	for i < len(s) {
 		c := s[i]
 		switch {
@@ -138,10 +142,15 @@ func argvGap(s string, i int) (end int, broke bool) {
 			i += 4
 			continue
 		case c == '\n' || c == '\r':
-			broke, escaped = true, false
+			broke, escaped, quote = true, false, true
 		case argvEscapedBlank(s, i) && s[i+1] != 't':
-			broke, escaped = true, true
-		case IsSpaceByte(c), argvEscapedBlank(s, i), argvMarkedComment(s, i):
+			broke, escaped, quote = true, true, true
+		case quote && ListMarkerEnd(s, i) > i:
+			i = ListMarkerEnd(s, i)
+			continue
+		case c == '>' && quote, IsSpaceByte(c), argvEscapedBlank(s, i):
+		case argvMarkedComment(s, i):
+			quote = false
 		case argvGapComment(s, i):
 			e, ok := argvCommentEnd(s, i, escaped)
 			if !ok {
@@ -174,9 +183,11 @@ func argvCommentEnd(s string, i int, escaped bool) (int, bool) {
 	return len(s), true
 }
 
-// argvMarkedComment: a diff's mark (`+`, `-`) at i, opening its line, before a comment.
+// argvMarkedComment: a diff's mark (`+`, `-`) at i, right after a line break, before a comment. Behind a prefix a `+`
+// before a comment may be Black's operator (`    +  # …`), which joins; a quoted or listed diff's marked comment is
+// read in its sides, its prefix and mark dropped.
 func argvMarkedComment(s string, i int) bool {
-	if i == 0 || s[i] != '+' && s[i] != '-' || !argvLineStart(s, i) {
+	if s[i] != '+' && s[i] != '-' || !argvLineBreak(s, i) {
 		return false
 	}
 	j := SkipBlanks(s, i+1)
@@ -195,7 +206,22 @@ func argvEscapedBlank(s string, i int) bool {
 	return s[i] == '\\' && i+1 < len(s) && strings.IndexByte("nrt", s[i+1]) >= 0
 }
 
-// argvLineStart: a line break, escaped or not, stands right before i.
+// argvLineStart: a line break, escaped or not, stands before i, with only blanks, `>` and list markers between: the
+// line's prefix when a diff is quoted, indented or on a list's items (`> +`, `    +`, `* +`).
 func argvLineStart(s string, i int) bool {
-	return s[i-1] == '\n' || s[i-1] == '\r' || i >= 2 && s[i-2] == '\\' && (s[i-1] == 'n' || s[i-1] == 'r')
+	for i > 0 {
+		if s[i-1] == ' ' || s[i-1] == '\t' || s[i-1] == '>' {
+			i--
+		} else if j := listMarkerStart(s, i); j < i {
+			i = j
+		} else {
+			break
+		}
+	}
+	return argvLineBreak(s, i)
+}
+
+// argvLineBreak: a line break, escaped or not, stands right before i.
+func argvLineBreak(s string, i int) bool {
+	return i > 0 && (s[i-1] == '\n' || s[i-1] == '\r' || i >= 2 && s[i-2] == '\\' && (s[i-1] == 'n' || s[i-1] == 'r'))
 }

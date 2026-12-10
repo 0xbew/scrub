@@ -6,6 +6,7 @@ import (
 
 	"github.com/0xbew/scrub/internal/detect"
 	"github.com/0xbew/scrub/internal/lex"
+	"github.com/0xbew/scrub/internal/reading"
 	"github.com/0xbew/scrub/internal/vocab"
 )
 
@@ -53,7 +54,7 @@ func (a *auditor) codeNameAt(i, e int) {
 		}
 		return
 	}
-	a.codeValueAt(v)
+	a.codeValueAt(i, v)
 }
 
 // placeholderGlued: after a credential's name ending at e, blanks and a quoted placeholder with a word glued to its
@@ -127,20 +128,198 @@ func (a *auditor) getenvDefault(i, e int) {
 	}
 }
 
-// codeValueAt: the value assigned at v: an array of live items, a bare live value that is
-// not code, and the first live literal of the statement.
-func (a *auditor) codeValueAt(v int) {
+// codeValueAt: the value assigned at v to the name at i: an array of live items, a bare live value that is not code,
+// and the first live literal of the statement.
+func (a *auditor) codeValueAt(i, v int) {
 	s := a.s
 	w := detect.OpenersEnd(s, v)
 	a.codeBareValue(w)
 	end := lex.LineEnd(s, w)
+	goesOn := false
 	if w == end && end < len(s) {
 		// a bracket or `=` at the line's end: the literal on a later line
 		end = detect.StatementEnd(s, w)
+	} else if end < len(s) && strings.IndexByte(s[i:w], '\n') < 0 && a.lastQuoteOn(end) < w {
+		// The scrubber reads the statement from the name's line: from a value on a later line (`password = \`, then
+		// `get_pw()` at column 0) the lines after it read deeper than they are. A quote from the value on is the
+		// scrubber's to pair, and it reads on from that pairing: in its output the quote can be left open (a value
+		// hidden with its closing quote) or escaped inside another, and a live literal there is refused already. A
+		// quote before the value (`cfg["password"] = …`) is no value's.
+		goesOn = a.goesOnLive(w, end)
 	}
-	if a.literalLive(w, end) {
+	if goesOn || a.literalLive(w, end) {
 		a.hit("secret:named-value")
 	}
+}
+
+// sourceLineHead: the first byte, in the text the reading was read from, of the line holding the reading's byte i
+// ('\n' for an empty line): a diff's side drops each row's mark, which this still sees.
+func (a *auditor) sourceLineHead(i int) byte {
+	src, p := a.s, i
+	if a.r.Src != "" && i < len(a.r.Lo) {
+		src, p = a.r.Src, int(a.r.Lo[i])
+	}
+	ls := lex.LineStart(src, min(p, len(src)))
+	if ls >= len(src) {
+		return '\n'
+	}
+	return src[ls]
+}
+
+// lastQuoteOn: where the last quote of the line ending at lineEnd stands, -1 when it holds none. A line's is kept, so a
+// line of many assignments looks for it once.
+func (a *auditor) lastQuoteOn(lineEnd int) int {
+	if a.quoteLine != lineEnd+1 {
+		a.quoteLine = lineEnd + 1
+		ls := lex.LineStart(a.s, lineEnd)
+		a.lastQuote = strings.LastIndexAny(a.s[ls:lineEnd], "\"'`")
+		if a.lastQuote >= 0 {
+			a.lastQuote += ls
+		}
+	}
+	return a.lastQuote
+}
+
+// goesOnLive: a later line the statement at w goes on over (detect.StatementEnd: `    ?? "…"`, `    or "…"`) holds a
+// live literal that opens and closes on it (lineLiteralLive). It reads only where its lines are the scrubber's:
+//   - on the text as written and its diff sides: an escape undone splits a string into lines (`"…\n" + a`) that a
+//     diff's sides, which drop each row's mark first, never hold;
+//   - up to the first line that leaves a quote open, which pairs across the break, and before the first line
+//     scrub_diff never reads with it (stopsDiffRead, or a line past a hunk's last row); not at all when the first line
+//     is a diff's row or header as the reading holds it.
+//
+// Every position on a line reads the same statement, so a line's answer is kept: a line of many assignments reads it
+// once.
+func (a *auditor) goesOnLive(w, lineEnd int) bool {
+	if a.stmtLine == lineEnd+1 {
+		return a.stmtLive
+	}
+	s := a.s
+	a.stmtLine, a.stmtLive = lineEnd+1, false
+	first := lex.LineStart(s, w)
+	if a.r.Kind != reading.ReadRaw || reading.RowAt(s, first) || diffHeaderAt(s, first) {
+		return false
+	}
+	end := min(detect.StatementEnd(s, w), lineEnd+1+maxLiteralRead)
+	inHunk := strings.IndexByte("+- ", a.sourceLineHead(first)) >= 0
+	for i := lineEnd + 1; i < end && !stopsDiffRead(s, i, first); i = lex.LineEnd(s, i) + 1 {
+		if inHunk && strings.IndexByte("+- \r\n", a.sourceLineHead(i)) < 0 {
+			// A diff's row or context row, then a line that is neither: the hunk ended (`| table |`, `.then(…)`
+			// after its last row), and scrub_diff reads what follows a hunk apart. A text with no diff whose first
+			// line opens with a space stops there too (`    password = x`, then `\t?? "…"`): its lines can't be told
+			// from a hunk's, and the scrubber still hides them.
+			break
+		}
+		if lex.QuietLinesEnd(s, i) > i {
+			// An empty or comment row is in the statement only when the line after it goes on, which a stop
+			// there can undo: its literals are no value's.
+			continue
+		}
+		found, open := lineLiteralLive(s, i, min(lex.LineEnd(s, i), end))
+		if found {
+			a.stmtLive = true
+			break
+		}
+		if open {
+			break
+		}
+	}
+	return a.stmtLive
+}
+
+// maxLiteralRead: how far literalLive and goesOnLive read for a literal.
+const maxLiteralRead = 4000
+
+// lineLiteralLive: a literal that opens and closes in s[i:end], on one line, holds text other than a placeholder
+// (found), read up to a quote the line leaves open (open).
+func lineLiteralLive(s string, i, end int) (found, open bool) {
+	for i < end {
+		op, ok := lex.LiteralOpen(s, i, end)
+		if !ok {
+			return false, false
+		}
+		cl, closing := lex.LiteralEnd(s, op.Open, op.Slashes, op.Quote, end)
+		if closing == "" || cl > end {
+			return false, true
+		}
+		if live(s[op.Open : cl-len(closing)]) {
+			return true, false
+		}
+		i = cl
+	}
+	return false, false
+}
+
+// stopsDiffRead: the line at i, after a statement's first line (at first), is one scrub_diff may never read with it,
+// so the audit stops before it, as it reads a diff's rows only in their sides (the readings hold those):
+//   - a diff's row (diffRowAt): read with their marks, every `+` row leads on, and a mark hides a row's indent;
+//   - a hunk's or a file's header (diffHeaderAt): scrub_diff reads each hunk apart;
+//   - a space and then more than blanks: a context row whose text starts at column 0, which in scrub_diff's side is
+//     no indented line, so no indented comment row, no indented `or` row and no line indented past quiet lines;
+//   - a context row under an added or removed row that went on by its depth alone (contextRowUnder).
+//
+// The audit can't tell those last two from a text's own lines, so it stops at any line of their shape: a
+// continuation indented one space, or one byte deeper than its first line and going on by that depth alone. It
+// passes those as main did, and the scrubber still hides them.
+func stopsDiffRead(s string, i, first int) bool {
+	return diffRowAt(s, i) || diffHeaderAt(s, i) || i+1 < len(s) && s[i] == ' ' && !lex.IsSpaceByte(s[i+1]) ||
+		contextRowUnder(s, i, first)
+}
+
+// contextRowUnder: the line at i opens with a space and is indented one byte deeper than the line at first, then
+// holds more than blanks, and it opens with an operator (lex.OperatorLineAt: `(`, `if`) that, read without that
+// space, does not lead on at any depth (leadsOnAnyDepth: `?? "…"`, `    or "…"`): in the readings' sides a context
+// row keeps the space that marks it where an added row above it lost its mark, so only that byte made it deeper. In
+// scrub_diff's side it is as deep as the first, a statement of its own. Depth is counted in bytes, as StatementEnd
+// counts it (`+\tpassword = x` then `  (…`). A quiet line is never one: it doesn't go on, and the lines past it are
+// judged on their own.
+func contextRowUnder(s string, i, first int) bool {
+	n := lex.SkipBlanks(s, first) - first
+	k := lex.SkipBlanks(s, i)
+	if s[i] != ' ' || k-i != n+1 || k >= len(s) || lex.IsSpaceByte(s[k]) || lex.QuietLinesEnd(s, i) > i {
+		return false
+	}
+	return lex.OperatorLineAt(s, i) && !leadsOnAnyDepth(s, i+1)
+}
+
+// leadsOnAnyDepth: the audit's own reading of a line that goes on with the statement before it whatever its depth, as
+// StatementEnd reads one: it opens with an operator that leads on (`+?:.|&)]}`), or it is indented and opens with `or`
+// or `and`. A lead StatementEnd drops and this keeps makes the audit read a row the scrubber did not; one this drops
+// only stops the audit sooner.
+func leadsOnAnyDepth(s string, i int) bool {
+	k := i
+	for k < len(s) && strings.IndexByte(" \t\r\f\v", s[k]) >= 0 {
+		k++
+	}
+	if k < len(s) && strings.IndexByte("+?:.|&)]}", s[k]) >= 0 {
+		return true
+	}
+	b := lex.SkipBlanks(s, i)
+	return lex.OperatorLineAt(s, i) && (wordAt(s, b, "or") || wordAt(s, b, "and"))
+}
+
+// wordAt: the word w stands whole at k.
+func wordAt(s string, k int, w string) bool {
+	return strings.HasPrefix(s[k:], w) && !lex.IsWordAt(s, k+len(w))
+}
+
+// diffRowAt: the line at i, after a statement's first, is a pasted diff's row (reading.RowAt), other than an indented
+// `+`, one space and more, which leads the statement on (`    + "…"`): a hunk's row holds its mark at the line's
+// start, and an indented diff's row of indented code has more blanks after its mark (`    +    print("…")`).
+func diffRowAt(s string, i int) bool {
+	k := lex.SkipBlanks(s, i)
+	if k > i && k+2 < len(s) && s[k] == '+' && s[k+1] == ' ' && !lex.IsSpaceByte(s[k+2]) {
+		return false
+	}
+	return reading.RowAt(s, i)
+}
+
+// diffHeaderAt: the line at i is a hunk's header or a file's (`@@ -1,2 +1,2 @@ def f():`, `diff --git a/x b/x`): a
+// context row's statement left open at a hunk's end does not go on into the next hunk, which scrub_diff reads apart,
+// unless its first line ends at an opener (codeValueAt).
+func diffHeaderAt(s string, i int) bool {
+	_, _, _, hunk := lex.HunkHeader(s[i:lex.LineEnd(s, i)])
+	return hunk || strings.HasPrefix(s[i:], "diff --git ")
 }
 
 // codeBareValue: at w, an array whose items are live, or a bare value that is neither code,
@@ -158,12 +337,12 @@ func (a *auditor) codeBareValue(w int) {
 	}
 }
 
-// literalLive: a literal in s[i:end] (up to 400 characters on) that holds text other than
+// literalLive: a literal in s[i:end] (up to 4000 characters on) that holds text other than
 // a placeholder.
 func (a *auditor) literalLive(i, end int) bool {
 	s := a.s
-	if end > i+4000 {
-		end = i + 4000
+	if end > i+maxLiteralRead {
+		end = i + maxLiteralRead
 	}
 	for i < end {
 		op, ok := lex.LiteralOpen(s, i, end)

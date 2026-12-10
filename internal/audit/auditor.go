@@ -21,6 +21,11 @@ type auditor struct {
 	valueEnds      lex.WordRun
 	contLines      lex.LineRead
 	runFrom, runTo int
+	// The answer kept for one line (goesOnLive): stmtLine is that line's end plus one (0: none kept).
+	stmtLine int
+	stmtLive bool
+	// The last quote kept for one line (lastQuoteOn): quoteLine is that line's end plus one (0: none kept).
+	quoteLine, lastQuote int
 }
 
 func (a *auditor) hit(rule string) { a.found[rule] = true }

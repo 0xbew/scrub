@@ -88,3 +88,48 @@ func hunkNum(s string, i int) (n, end int, ok bool) {
 	n, err := strconv.Atoi(s[i:j])
 	return n, j, err == nil
 }
+
+// maxListNumber: the most digits a numbered list's marker holds (CommonMark's limit).
+const maxListNumber = 9
+
+// ListMarkerEnd returns where the Markdown list marker at i in s ends (`*`, or a number then `.` or `)`, with a
+// blank after it); i when none stands there. A pasted diff's rows may stand on a list's items (`* +`, `1. +`).
+func ListMarkerEnd(s string, i int) int {
+	j := i
+	for j < len(s) && j-i < maxListNumber && IsDigitASCII(s[j]) {
+		j++
+	}
+	switch {
+	case j == i && j < len(s) && s[j] == '*':
+		j++
+	case j > i && j < len(s) && (s[j] == '.' || s[j] == ')'):
+		j++
+	default:
+		return i
+	}
+	if j < len(s) && (s[j] == ' ' || s[j] == '\t') {
+		return j
+	}
+	return i
+}
+
+// listMarkerStart: where the list marker (ListMarkerEnd) that ends at i in s starts; i when none ends there.
+func listMarkerStart(s string, i int) int {
+	if i <= 0 || i >= len(s) || s[i] != ' ' && s[i] != '\t' {
+		return i
+	}
+	if s[i-1] == '*' {
+		return i - 1
+	}
+	if s[i-1] != '.' && s[i-1] != ')' {
+		return i
+	}
+	j := i - 1
+	for j > 0 && i-1-j < maxListNumber && IsDigitASCII(s[j-1]) {
+		j--
+	}
+	if j == i-1 {
+		return i
+	}
+	return j
+}

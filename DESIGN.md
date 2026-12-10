@@ -56,6 +56,7 @@ set the receiver may apply:
 | two decodings in turn | any two of the four above, so `%2522` reads `"` and `&amp;quot;` reads `"` |
 | each of these, then unescaped xN (and JSON) | both |
 | diff sides (scrub_diff only) | new side (context + added rows), old side (context + removed rows), markers stripped |
+| pasted diff rows | each reading above (not joined, and not one that reads `+` as a space) whose lines open with `+` or `-`, read as a pasted diff's sides: the unmarked lines with the `+` rows, and with the `-` rows, marks dropped (one side when only one mark opens lines); twice, for a diff quoted in a diff (`++`, `+-`). A mark may stand behind blanks, `>` quote marks and list markers (`> +`, `    +`, `* +`, `1. +`): a row's prefix is dropped with its mark, and a line whose prefix is the nearest row's above or below it followed by a blank is that diff's context row (an indented `-a`, a YAML item, a doc comment's `*`), kept on both sides without the diff's prefix. |
 
 Two facts every reading carries, because a decoded byte can stand for more than itself:
 
@@ -85,7 +86,8 @@ in one place:
   parts glue (`"ab"cd'ef'`).
 - `literalEnd`: a code string literal (prefixes `r b u f E N`, triple quotes, backticks,
   escaped quotes one level down), the statement end (`statementEnd`: open brackets,
-  trailing operators, leading operators on the next line, up to 12 lines).
+  trailing operators, leading operators on the next line or, indented, after up to 3 empty lines within 500 bytes,
+  up to 12 lines, not counting the empty lines before such an operator).
 - `quotedRegion`: the shell-quoted word enclosing a position, read left to right per line.
 - `commandOf`: a command's extent for argv detectors, to an unquoted `|` `;` `&` or the
   line end, continuations joined.

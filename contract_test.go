@@ -493,6 +493,47 @@ func TestAColonValueOutsideTheColonRulesIsHiddenAndRefused(t *testing.T) {
 		{"redis-cli -a, Black's + behind a diff's mark in JSON",
 			`{"diff": "+cmd = (\n+    [\"redis-cli\", \"-a\"]\n+    + [\"Kq9Lm2Pw7Xc\"]\n+)"}`, "Kq9Lm2Pw7Xc"}, // gitleaks:allow (synthetic)
 		{"redis-cli -a in a builder chain", `Command::new("redis-cli").arg("-a").arg("Kq9Lm2Pw7Xc")`, "Kq9Lm2Pw7Xc"}, // gitleaks:allow (synthetic)
+		// A diff pasted into text, its rows marked: a diff of a diff, a hunk's changed row, a group in JSON.
+		{"redis-cli -a, cmd += in a diff of a diff",
+			"++cmd = [\"redis-cli\", \"-h\", \"cache\"]\n++cmd += [\"-a\", \"Kq9Lm2Pw7Xc\"]", "Kq9Lm2Pw7Xc"}, // gitleaks:allow (synthetic)
+		{"?? on a hunk's added row",
+			"@@ -1,2 +1,2 @@\n const cfg = {password: undefined\n-    ?? \"old\"};\n+    ?? \"Kq9Lm2Pw7Xc\"};", "Kq9Lm2Pw7Xc"}, // gitleaks:allow (synthetic)
+		{"redis-cli -a, a group on a diff's rows in JSON",
+			`{"body": "+cmd = [\"redis-cli\", \"-a\"] + (\n+    [\"Kq9Lm2Pw7Xc\"]\n+)"}`, "Kq9Lm2Pw7Xc"}, // gitleaks:allow (synthetic)
+		// A pasted diff whose marks stand behind a prefix: quoted, indented, on a list's items.
+		{"redis-cli -a, cmd += in a quoted diff",
+			"> > +cmd = [\"redis-cli\", \"-h\", \"cache\"]\n> > +cmd += [\"-a\", \"Kq9Lm2Pw7Xc\"]", "Kq9Lm2Pw7Xc"}, // gitleaks:allow (synthetic)
+		{"?? on a quoted diff's rows",
+			"> +const cfg = {password: undefined\n> +    ?? \"Kq9Lm2Pw7Xc\"};", "Kq9Lm2Pw7Xc"}, // gitleaks:allow (synthetic)
+		{"redis-cli -a, cmd += in an indented diff",
+			"    +cmd = [\"redis-cli\", \"-h\", \"cache\"]\n    +cmd += [\"-a\", \"Kq9Lm2Pw7Xc\"]", "Kq9Lm2Pw7Xc"}, // gitleaks:allow (synthetic)
+		{"redis-cli -a, a quoted diff's removed list joined by its added row",
+			"> -cmd = [\"redis-cli\", \"-a\"]\n> +cmd += [\"Kq9Lm2Pw7Xc\"]", "Kq9Lm2Pw7Xc"}, // gitleaks:allow (synthetic)
+		{"redis-cli -a, cmd += on a list's items",
+			"* +cmd = [\"redis-cli\", \"-h\", \"cache\"]\n* +cmd += [\"-a\", \"Kq9Lm2Pw7Xc\"]", "Kq9Lm2Pw7Xc"}, // gitleaks:allow (synthetic)
+		// A value continued after an empty line, or after a quoted diff's empty `>` row.
+		{"?? after an empty line",
+			"const cfg = {password: undefined\n\n    ?? \"Kq9Lm2Pw7Xc\"};", "Kq9Lm2Pw7Xc"}, // gitleaks:allow (synthetic)
+		{"?? on a quoted diff's rows, after an empty quoted row",
+			"> +const cfg = {password: undefined\n>\n> +    ?? \"Kq9Lm2Pw7Xc\"};", "Kq9Lm2Pw7Xc"}, // gitleaks:allow (synthetic)
+		// A value continued on a row that opens with `or`, past a comment row, or by a literal after an empty line,
+		// and an assignment continued by an `or` row.
+		{"or on the next row", "cfg = {password: None\n    or \"Kq9Lm2Pw7Xc\"}", "Kq9Lm2Pw7Xc"},                                // gitleaks:allow (synthetic)
+		{"a comment row, then ??", "const cfg = {password: undefined\n  // fallback\n    ?? \"Kq9Lm2Pw7Xc\"};", "Kq9Lm2Pw7Xc"}, // gitleaks:allow (synthetic)
+		{"a literal row after an empty line", "const cfg = {password: foo\n\n    \"Kq9Lm2Pw7Xc\"};", "Kq9Lm2Pw7Xc"},            // gitleaks:allow (synthetic)
+		{"an assignment, or on the next row", "my $password = $ENV{PW}\n    or \"Kq9Lm2Pw7Xc\";", "Kq9Lm2Pw7Xc"},               // gitleaks:allow (synthetic)
+		// An assignment continued on the next row, after an empty line, and on a diff's rows.
+		{"an assignment, ?? on the next row", "const password = undefined\n    ?? \"Kq9Lm2Pw7Xc\";", "Kq9Lm2Pw7Xc"}, // gitleaks:allow (synthetic)
+		{"an owned name's assignment, ?? after an empty line",
+			"cfg.password = undefined\n\n    ?? \"Kq9Lm2Pw7Xc\";", "Kq9Lm2Pw7Xc"}, // gitleaks:allow (synthetic)
+		{"an assignment, ?? on a diff's next row",
+			"+const password = undefined\n+    ?? \"Kq9Lm2Pw7Xc\";", "Kq9Lm2Pw7Xc"}, // gitleaks:allow (synthetic)
+		{"an indexed name's assignment, ?? on the next row",
+			"cfg[\"password\"] = undefined\n    ?? \"Kq9Lm2Pw7Xc\";", "Kq9Lm2Pw7Xc"}, // gitleaks:allow (synthetic)
+		{"a second assignment on the line, ?? on the next row",
+			"password = \"<redacted>\"; token = undefined\n    ?? \"Kq9Lm2Pw7Xc\";", "Kq9Lm2Pw7Xc"}, // gitleaks:allow (synthetic)
+		{"an assignment on a hunk's added row, ?? on a context row",
+			"@@ -1,2 +1,2 @@\n+    const password = undefined\n     ?? \"Kq9Lm2Pw7Xc\";", "Kq9Lm2Pw7Xc"}, // gitleaks:allow (synthetic)
 	}
 	for _, c := range cases {
 		assertHidden(t, c.name, c.in, c.body, d)

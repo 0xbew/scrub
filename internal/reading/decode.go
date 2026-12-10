@@ -43,15 +43,17 @@ func (r *Reading) percentDecodeAs(plus bool) *Reading {
 // readings: the text as written, each level of backslash escaping removed, and the same decoded (when decode is
 // set): percent-decoded (`+` kept, and `+` as a space), HTML entities, fullwidth letters folded, continuations
 // joined, and up to two of these in turn (`%2522` is `%22` is `"`). Each level that holds a JSON string's escapes
-// is also read as one (not read further down). Duplicates are dropped.
+// is also read as one (not read further down). Decoded, each reading's diff rows are read without their marks too
+// (withRows). Duplicates are dropped.
 func Of(base *Reading, decode bool) []*Reading {
 	seen := map[string]bool{base.Text: true}
 	out := []*Reading{base}
 	starts := []*Reading{base}
-	if decode {
-		starts = decodedStarts(base, seen, starts)
+	if !decode {
+		return escapeLevels(starts, seen, out)
 	}
-	return escapeLevels(starts, seen, out)
+	starts = decodedStarts(base, seen, starts)
+	return withRows(escapeLevels(starts, seen, out), seen)
 }
 
 // decodedStarts: starts with base's continuations joined and up to two decodings in turn

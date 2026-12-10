@@ -18,7 +18,7 @@ const statementWindow = maxValueChars + maxLiteralChars
 // maxLiteralChars: the longest literal the literal rules read.
 const maxLiteralChars = 4000
 
-// maxLiteralLines: how many next lines that open with a literal a value is read on over.
+// maxLiteralLines: how many next lines that go on with a value (valueLineAt) a value is read on over.
 const maxLiteralLines = 12
 
 // ColonValue returns the value [v, end) after a credential's name s[start:e] and its colon, where the value's literals
@@ -116,15 +116,34 @@ func boundedValueEnd(s string, start, v int, statementEnd func(string, int) int)
 	return colonValueEnd(s, v, start+valueStatementEnd(w, statementEnd))
 }
 
-// valueStatementEnd: where the statement at w's start ends, read on over each next line that opens with a literal
-// that is no key (`password: foo` then `"…"`), up to maxLiteralLines of them: the value still ends at its own `,` or
-// bracket.
+// valueStatementEnd: where the statement at w's start ends, read on over each next line that goes on with the value
+// (valueLineAt: `password: foo` then `"…"`, `{password: None` then `    or "…"`), up to maxLiteralLines of them: the
+// value still ends at its own `,` or bracket. LoneWordEndsLine reads the same lines as going on with a lone word.
 func valueStatementEnd(w string, statementEnd func(string, int) int) int {
 	end := statementEnd(w, 0)
-	for n := 0; n < maxLiteralLines && end < len(w) && literalLineAt(w, end+1); n++ {
-		end = statementEnd(w, end+1)
+	for n := 0; n < maxLiteralLines && end < len(w); n++ {
+		j := valueLineAt(w, end+1)
+		if j < 0 {
+			break
+		}
+		end = statementEnd(w, j)
 	}
 	return end
+}
+
+// valueLineAt returns where the line that goes on with a value on the line before the line start i starts, or -1: the
+// line at i when it opens with an operator (OperatorLineAt) or a literal that is no key (literalLineAt); else the line
+// after the quiet lines from i (QuietLinesEnd) when it is indented and opens with either. A literal at a line's start
+// after an empty line is a paragraph of its own more often than a value's.
+func valueLineAt(s string, i int) int {
+	if OperatorLineAt(s, i) || literalLineAt(s, i) {
+		return i
+	}
+	j := QuietLinesEnd(s, i)
+	if j > i && (OperatorLineAt(s, j) || skipLineSpace(s, j) > j && literalLineAt(s, j)) {
+		return j
+	}
+	return -1
 }
 
 // literalLineAt: the line at i opens with a literal, perhaps after blanks and a prefix (`f"…"`), that is no key and no
@@ -256,7 +275,8 @@ func ownersStart(s string, start int) (int, bool) {
 }
 
 // LoneWordEndsLine reports whether the value at v is one word (letters, digits, `_` `$` `.`) or placeholder, then perhaps a comment,
-// ending its line, and the next line does not go on with an indented operator or open with a literal that is no key.
+// ending its line, and no next line goes on with it (valueLineAt): an indented operator or a literal that is no key,
+// perhaps past empty lines and comment rows.
 func LoneWordEndsLine(s string, v int) bool {
 	k := v
 	if n := PlaceholderAt(s, v); n > 0 {
@@ -279,12 +299,75 @@ func LoneWordEndsLine(s string, v int) bool {
 	if k >= len(s) {
 		return true
 	}
-	return s[k] == '\n' && !operatorLineAt(s, k+1) && !literalLineAt(s, k+1)
+	return s[k] == '\n' && valueLineAt(s, k+1) < 0
 }
 
-// operatorLineAt: the line at i is indented and opens with an operator that goes on with the line before
+// maxQuietLines: how many quiet lines (QuietLinesEnd) a statement goes on over to the line that goes on with it
+// (`    ?? "…"`). An empty line or a comment in code, or a pasted diff's empty row (`+`, an empty quoted `>`) once its side
+// drops the mark, stands between a value's lines.
+const maxQuietLines = 3
+
+// QuietLinesEnd returns where the line after the quiet lines from the line start i starts, past at most maxQuietLines
+// of them, all within maxValueChars bytes of i. A quiet line is empty (white space only, perhaps a `\r`) or an
+// indented comment row (`#`, `//`, or a `/* … */` closed on its row). It is i when no quiet line is there, or when the
+// scan reaches that bound first.
+func QuietLinesEnd(s string, i int) int {
+	k, lim := i, min(len(s), i+maxValueChars)
+	for range maxQuietLines {
+		nl := quietLineEnd(s[:lim], k)
+		if nl == quietPastBound {
+			return i
+		}
+		if nl < 0 {
+			break
+		}
+		k = nl + 1
+	}
+	if k >= lim {
+		return i
+	}
+	return k
+}
+
+// quietPastBound: quietLineEnd's answer for a line that is quiet as far as s goes but does not end in it.
+const quietPastBound = -2
+
+// quietLineEnd: the line break ending the line at i when that line is quiet (QuietLinesEnd), else -1;
+// quietPastBound when s ends before a line that is quiet so far does.
+func quietLineEnd(s string, i int) int {
+	j := skipLineSpace(s, i)
+	nl := strings.IndexByte(s[j:], '\n')
+	end := nl + j
+	if nl < 0 {
+		end = len(s)
+	}
+	row := strings.TrimSuffix(s[j:end], "\r")
+	if row != "" && (j == i || !commentRow(row, nl >= 0)) {
+		return -1
+	}
+	if nl < 0 {
+		return quietPastBound
+	}
+	return end
+}
+
+// commentRow: the row opens with `#` or `//`, or is one `/* … */` (closed, when the row is whole, only at its end).
+// Only an indented one is quiet: a `#` at a line's start is as often a Markdown heading.
+func commentRow(row string, whole bool) bool {
+	if strings.HasPrefix(row, "#") || strings.HasPrefix(row, "//") {
+		return true
+	}
+	if !strings.HasPrefix(row, "/*") {
+		return false
+	}
+	body := strings.TrimRight(row, " \t")
+	c := strings.Index(body[len("/*"):], "*/")
+	return c < 0 && !whole || c >= 0 && len("/*")+c+len("*/") == len(body)
+}
+
+// OperatorLineAt reports whether the line at i is indented and opens with an operator that goes on with the line before
 // (`    ?? "x"`, `  + "x"`, `  or "x"`).
-func operatorLineAt(s string, i int) bool {
+func OperatorLineAt(s string, i int) bool {
 	k := SkipBlanks(s, i)
 	if k == i || k >= len(s) {
 		return false

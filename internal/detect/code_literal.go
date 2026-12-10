@@ -297,10 +297,15 @@ func cryptWordEnd(s string, i int) int {
 	return j
 }
 
+// statementLeads: the operators a line opens with that go on with the statement before it.
+const statementLeads = "+?:.|&)]}"
+
 // StatementEnd: the statement holding pos ends at its line's end, or a later line's while a
-// bracket is open, a line ends in a continuation or the next line starts with an operator.
+// bracket is open, a line ends in a continuation or the next line goes on with it (goesOnAt),
+// perhaps past empty lines and comment rows.
 func StatementEnd(s string, pos int) int {
 	start := lex.LineStart(s, pos)
+	indent := lex.SkipBlanks(s, start) - start
 	depth := 0
 	end := pos
 	for n := 0; n < maxStatementLines; n++ {
@@ -316,20 +321,60 @@ func StatementEnd(s string, pos int) int {
 		if depth < 0 {
 			depth = 0
 		}
-		following := ""
-		if nl >= 0 {
-			following = strings.TrimLeft(s[nl+1:lex.LineEnd(s, nl+1)], " \t\n\r\f\v")
-		}
 		trimmed := strings.TrimRight(line, " \t\n\r\f\v")
 		continues := trimmed != "" && strings.IndexByte("([{,\\+?:|&=", trimmed[len(trimmed)-1]) >= 0
-		leads := following != "" && strings.IndexByte("+?:.|&)]}", following[0]) >= 0
-		if nl < 0 || !(depth > 0 || continues || leads) {
+		if nl < 0 {
 			break
 		}
 		start = end + 1
+		if depth == 0 && !continues && !goesOnAt(s, start, indent) {
+			j, ok := goesOnPastQuietLines(s, start, indent)
+			if !ok {
+				break
+			}
+			start = j
+		}
 		end = start
 	}
 	return end
+}
+
+// goesOnAt: the line at i goes on with a statement whose first line is indented by indent: it opens with one of
+// statementLeads, or it is indented and opens with an operator (lex.OperatorLineAt): `or` or `and` at any indent, any
+// other (`(`, `*`, `if`) only deeper. A line no deeper is a statement of its own (`    if not password:` under
+// `    password = x`), but no statement opens with `or`, and a bracket opened before the first line leaves a
+// continuation as deep as it (`f(\n    password = a\n    or "…")`).
+func goesOnAt(s string, i, indent int) bool {
+	k := i
+	for k < len(s) && strings.IndexByte(" \t\r\f\v", s[k]) >= 0 {
+		k++
+	}
+	if k < len(s) && strings.IndexByte(statementLeads, s[k]) >= 0 {
+		return true
+	}
+	if !lex.OperatorLineAt(s, i) {
+		return false
+	}
+	b := lex.SkipBlanks(s, i)
+	return b-i > indent || logicalWordAt(s, b)
+}
+
+// logicalWordAt: `or` or `and` as a word at k.
+func logicalWordAt(s string, k int) bool {
+	for _, w := range []string{"or", "and"} {
+		if strings.HasPrefix(s[k:], w) && !lex.IsWordAt(s, k+len(w)) {
+			return true
+		}
+	}
+	return false
+}
+
+// goesOnPastQuietLines: the line at i is empty or a comment row, and the first line after its quiet lines
+// (lex.QuietLinesEnd) is indented and goes on with the statement (goesOnAt: `    ?? "…"`, `    or "…"`); where that
+// line starts.
+func goesOnPastQuietLines(s string, i, indent int) (int, bool) {
+	j := lex.QuietLinesEnd(s, i)
+	return j, j > i && lex.SkipBlanks(s, j) > j && goesOnAt(s, j, indent)
 }
 
 // statementLiterals: every string literal from pos to the statement's end loses its body.
