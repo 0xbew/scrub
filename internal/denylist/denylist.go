@@ -31,6 +31,14 @@ type Identity struct {
 	Rx      *regexp.Regexp
 	Literal bool
 	kind    span.Kind
+	lead    leadWord
+}
+
+// Matches reports whether Rx matches s, a literal only with no letter or digit on either side (MatchesWithBoundary).
+func (id Identity) Matches(s string) bool {
+	found := false
+	identityMatches(id.Rx, id.lead, s, id.Literal, func(_, _ int) { found = true })
+	return found
 }
 
 type vendor struct {
@@ -93,7 +101,7 @@ func usable(rx *regexp.Regexp, literal bool, where string) error {
 
 func MatchesWithBoundary(rx *regexp.Regexp, s string, literal bool) bool {
 	found := false
-	identityMatches(rx, s, literal, func(lo, hi int) { found = true })
+	identityMatches(rx, leadWord{}, s, literal, func(_, _ int) { found = true })
 	return found
 }
 
@@ -114,8 +122,9 @@ func alnumAfter(s string, i int) bool {
 	return unicode.IsLetter(r) || unicode.IsDigit(r) || unicode.IsNumber(r) || unicode.Is(unicode.Mn, r)
 }
 
-// identityMatches: every match; a literal only with no letter or digit on either side.
-func identityMatches(rx *regexp.Regexp, s string, literal bool, emit func(lo, hi int)) {
+// identityMatches: every match; a literal only with no letter or digit on either side. lead finds a literal's
+// matches where its first word stands (the zero leadWord scans with rx).
+func identityMatches(rx *regexp.Regexp, lead leadWord, s string, literal bool, emit func(lo, hi int)) {
 	if gate.Off(gate.Denylist) {
 		return
 	}
@@ -133,13 +142,13 @@ func identityMatches(rx *regexp.Regexp, s string, literal bool, emit func(lo, hi
 		}
 		return
 	}
+	lead = lead.forText(s)
 	at := 0
 	for at <= len(s) {
-		m := rx.FindStringIndex(s[at:])
-		if m == nil {
+		lo, hi, ok := lead.next(rx, s, at)
+		if !ok {
 			return
 		}
-		lo, hi := at+m[0], at+m[1]
 		if hi > lo && !alnumBefore(s, lo) && !alnumAfter(s, hi) {
 			emit(lo, hi)
 			at = hi
@@ -248,7 +257,11 @@ func parseIdentity(i int, raw json.RawMessage) (Identity, error) {
 	if err := usable(rx, kind == "literal", where); err != nil {
 		return Identity{}, err
 	}
-	return Identity{fmt.Sprintf("identity[%d]:%s", i, role), rx, kind == "literal", roleKind(role)}, nil
+	id := Identity{Rule: fmt.Sprintf("identity[%d]:%s", i, role), Rx: rx, Literal: kind == "literal", kind: roleKind(role)}
+	if id.Literal {
+		id.lead = leadOf(value)
+	}
+	return id, nil
 }
 
 // knownRole: role is owner, teammate or person.
@@ -347,7 +360,7 @@ func (d *List) Apply(s string, out *span.Set) {
 		return
 	}
 	for _, id := range d.Identities {
-		identityMatches(id.Rx, s, id.Literal, func(lo, hi int) { out.Add(lo, hi, id.kind) })
+		identityMatches(id.Rx, id.lead, s, id.Literal, func(lo, hi int) { out.Add(lo, hi, id.kind) })
 	}
 	for _, v := range d.Vendors {
 		for _, m := range v.Rx.FindAllStringIndex(s, -1) {

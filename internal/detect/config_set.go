@@ -15,14 +15,14 @@ import (
 func (c *Scan) configSets() {
 	s := c.S
 	for _, cc := range vocab.ConfigCommands {
-		for _, args := range commandsOf(s, cc.Program) {
+		for _, args := range c.commandsOf(cc.Program) {
 			for _, v := range configValueArgs(s, subArgs(s, args, cc.Sub)) {
 				c.hideValue(v, lex.ValueEnd(s, v))
 			}
 		}
 	}
 	for _, cc := range vocab.HostCredentialCommands {
-		for _, args := range commandsOf(s, cc.Program) {
+		for _, args := range c.commandsOf(cc.Program) {
 			sa := subArgs(s, args, cc.Sub)
 			for i := 1; i < len(sa); i++ {
 				if !vocab.ColonListKeys[strings.ToLower(shellWord(s, sa[i-1]))] && userPasswordArg(shellWord(s, sa[i])) {
@@ -34,8 +34,10 @@ func (c *Scan) configSets() {
 	c.stdinSecrets()
 }
 
-// commandsOf: the arguments of each command of program in s that no command before it already read (lex.CommandsAt).
-func commandsOf(s, program string) [][]int { return lex.CommandsAt(s, program, Programs(s, program)) }
+// commandsOf: the arguments of each command of program in c.S that no command before it already read (lex.CommandsAt).
+func (c *Scan) commandsOf(program string) [][]int {
+	return lex.CommandsAt(c.S, program, Programs(c.S, c.lowered(), program))
+}
 
 // subArgs: the arguments (args, from lex.CommandArgs) after the first one that is the subcommand sub; none when
 // no argument is.
@@ -77,7 +79,7 @@ func shellWord(s string, a int) string { return shellQuotes.Replace(s[a:lex.Valu
 func (c *Scan) stdinSecrets() {
 	s := c.S
 	for _, prog := range []string{"echo", "printf"} {
-		for _, args := range commandsOf(s, prog) {
+		for _, args := range c.commandsOf(prog) {
 			// With no argument there is nothing to hide; from its last one the command ends where it does from its start.
 			if len(args) == 0 || !pipesToStdinSecret(s, lex.CommandEnd(s, args[len(args)-1])) {
 				continue

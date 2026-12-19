@@ -23,6 +23,16 @@ func IsAlnumASCII(c byte) bool { return IsUpperASCII(c) || IsLowerASCII(c) || Is
 
 func RuneLen(s string) int { return len([]rune(s)) }
 
+// IsASCII reports whether every byte of s is below 0x80.
+func IsASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= utf8.RuneSelf {
+			return false
+		}
+	}
+	return true
+}
+
 // LowerHasPrefix reports whether strings.ToLower(s) starts with prefix. Only s's first len(prefix) runes are lowered:
 // each rune lowers to one or more bytes, so they hold the prefix's bytes, and the rest of a long text is never copied.
 func LowerHasPrefix(s, prefix string) bool {

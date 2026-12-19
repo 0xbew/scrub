@@ -24,6 +24,17 @@ type Scan struct {
 	flowEnds  lex.Steps
 	// headerEnds: hwordEnd's last read, outside a cookie and in one.
 	headerEnds [2]lex.Steps
+	// low: S with A-Z lowered (lex.AsciiLower), made on first use (lowered).
+	low     string
+	lowRead bool
+}
+
+// lowered: c.S with A-Z lowered, every offset the same, made once for every detector that searches it.
+func (c *Scan) lowered() string {
+	if !c.lowRead {
+		c.low, c.lowRead = lex.AsciiLower(c.S), true
+	}
+	return c.low
 }
 
 func (c *Scan) Hide(a, b int, k span.Kind) {

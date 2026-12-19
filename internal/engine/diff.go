@@ -307,8 +307,8 @@ func scrubDiff(text string, d *denylist.List, limit int) string {
 		length := utf8.RuneCountInString(text)
 		window := firstRunes(text, limit+RedactMargin)
 		wasCut := length > utf8.RuneCountInString(window) || endsCut(text)
-		spans := diffSpans(window, d, wasCut)
-		rendered := renderFixed(window, spans, true, func(t string) *span.Set { return diffSpans(t, d, wasCut) })
+		spans, redetect := readOnce(window, func(t string) *span.Set { return diffSpans(t, d, wasCut) })
+		rendered := renderFixed(window, spans, true, redetect)
 		rows := reshapeRows(rendered)
 		res := cut(rows, limit, length)
 		return res, res != rows

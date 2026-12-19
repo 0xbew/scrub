@@ -26,6 +26,17 @@ type auditor struct {
 	stmtLive bool
 	// The last quote kept for one line (lastQuoteOn): quoteLine is that line's end plus one (0: none kept).
 	quoteLine, lastQuote int
+	// low: s with A-Z lowered (lex.AsciiLower), made on first use (lowered).
+	low     string
+	lowRead bool
+}
+
+// lowered: a.s with A-Z lowered, every offset the same, made once for every check that searches it.
+func (a *auditor) lowered() string {
+	if !a.lowRead {
+		a.low, a.lowRead = lex.AsciiLower(a.s), true
+	}
+	return a.low
 }
 
 func (a *auditor) hit(rule string) { a.found[rule] = true }

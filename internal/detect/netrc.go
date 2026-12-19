@@ -1,16 +1,34 @@
 package detect
 
 import (
-	"regexp"
 	"strings"
+	"unicode/utf8"
 
+	"github.com/0xbew/scrub/internal/anchor"
 	"github.com/0xbew/scrub/internal/lex"
 )
 
 // --- .netrc ------------------------------------------------------------------------------
 
 // netrcHead: where a .netrc entry may open: `machine` or `default` as a word of its own.
-var netrcHead = regexp.MustCompile(`(?:^|[^\w.])(machine|default)[ \t]`)
+var netrcHead = anchor.MustCompile(`(?:^|[^\w.])(machine|default)[ \t]`, netrcStarts)
+
+// netrcStarts: where netrcHead may match: the byte before each `machine` and `default`, or the text's start; false
+// when a character outside ASCII stands before one, and the match would start at that character's first byte.
+func netrcStarts(s string) ([]int, bool) {
+	words, _ := anchor.Words(s, false, "machine", "default")
+	out := make([]int, 0, len(words))
+	for _, k := range words {
+		q := max(k-1, 0)
+		if q > 0 && s[q] >= utf8.RuneSelf {
+			return nil, false
+		}
+		if len(out) == 0 || out[len(out)-1] != q {
+			out = append(out, q)
+		}
+	}
+	return out, true
+}
 
 // netrcWord: one .netrc token at i, after blanks and line breaks: a quoted string (raw or escaped) to its
 // closing quote, else a run to a blank, a quote or a written escape (`\n` in a printf); an escaped space goes on.

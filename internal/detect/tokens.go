@@ -4,6 +4,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/0xbew/scrub/internal/anchor"
 	"github.com/0xbew/scrub/internal/gate"
 	"github.com/0xbew/scrub/internal/lex"
 	"github.com/0xbew/scrub/internal/reading"
@@ -18,7 +19,8 @@ func (c *Scan) tokens() {
 	tokens.TokenSpans(c.S, func(lo, hi int) { c.hideValue(lo, hi) })
 }
 
-var jwtRx = regexp.MustCompile(`\beyJ(?:(?:\\\r?\n)*[A-Za-z0-9_\-]){5,}(?:\\\r?\n)*\.(?:(?:\\\r?\n)*[A-Za-z0-9_\-]){5,}(?:\\\r?\n)*\.(?:(?:\\\r?\n)*[A-Za-z0-9_\-]){5,}`)
+var jwtRx = anchor.MustCompile(`\beyJ(?:(?:\\\r?\n)*[A-Za-z0-9_\-]){5,}(?:\\\r?\n)*\.(?:(?:\\\r?\n)*[A-Za-z0-9_\-]){5,}(?:\\\r?\n)*\.(?:(?:\\\r?\n)*[A-Za-z0-9_\-]){5,}`,
+	func(s string) ([]int, bool) { return anchor.Words(s, false, "eyJ") })
 
 // jwtGluedRx: a JWT glued to a word before it, where `\b` cannot stand; longer segments, so a word that happens
 // to hold `eyJ` and two dots is not read as one.

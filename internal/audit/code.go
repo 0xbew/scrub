@@ -367,7 +367,7 @@ func (a *auditor) literalLive(i, end int) bool {
 
 func (a *auditor) sqlAndEnv() {
 	s := a.s
-	for _, m := range detect.SqlKeyRx.FindAllStringIndex(s, -1) {
+	for _, m := range detect.SQLKeyRx.FindAllStringIndex(s, -1) {
 		a.sqlKeyAt(m[1])
 	}
 	for _, m := range detect.IdentifiedByRx.FindAllStringIndex(s, -1) {

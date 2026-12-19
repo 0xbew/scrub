@@ -57,7 +57,12 @@ type hunkSides struct {
 }
 
 func (h *hunkSides) join(ls []textLine) *Reading {
-	p := &pieces{src: h.text}
+	n := 0
+	for _, l := range ls {
+		n += l.end - l.start
+	}
+	p := &pieces{src: h.text, lo: make([]int32, 0, n), hi: make([]int32, 0, n)}
+	p.b.Grow(n)
 	for _, l := range ls {
 		p.add(l.start, l.end)
 	}

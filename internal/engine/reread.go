@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/0xbew/scrub/internal/audit"
@@ -42,6 +43,19 @@ func reread(out string, keepLines bool, redetect func(string) *span.Set) *span.S
 		more.Add(lo, hi, span.KindSecret)
 	}
 	return more
+}
+
+// readOnce: detect's spans over text, and detect itself for the rereads, except that a reread of text itself
+// (a rendering that hid nothing) is answered with a copy of those spans rather than read a second time.
+func readOnce(text string, detect func(string) *span.Set) (*span.Set, func(string) *span.Set) {
+	first := detect(text)
+	kept := slices.Clone(first.Spans)
+	return first, func(t string) *span.Set {
+		if t == text {
+			return &span.Set{Spans: slices.Clone(kept)}
+		}
+		return detect(t)
+	}
 }
 
 // renderFixed renders, then reads the rendered text again (with redetect) and hides what

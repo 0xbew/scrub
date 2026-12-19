@@ -16,7 +16,7 @@ func isBearerChar(ch byte) bool {
 // bearer: the word after a Bearer scheme, unless it is prose ("a Bearer token.").
 func (c *Scan) bearer() {
 	s := c.S
-	low := lex.AsciiLower(s)
+	low := c.lowered()
 	for at := 0; ; {
 		k := strings.Index(low[at:], "bearer")
 		if k < 0 {

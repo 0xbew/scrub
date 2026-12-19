@@ -138,6 +138,33 @@ func AsciiLower(s string) string {
 	return string(b)
 }
 
+// IndexFold is strings.Index(AsciiLower(s)[from:], needle) + from, or -1, without lowering s: the first i >= from
+// where s[i:] lowercased A-Z only starts with needle.
+func IndexFold(s, needle string, from int) int {
+	// Read only up to the match: callers resume after each one, and a search for either case of the first byte that
+	// ran on to the text's end would reread it at every match, quadratic on a text holding one case only.
+	for i := from; i+len(needle) <= len(s); i++ {
+		if foldAt(s, i, needle) {
+			return i
+		}
+	}
+	return -1
+}
+
+// foldAt: s[i:] lowercased A-Z only starts with needle.
+func foldAt(s string, i int, needle string) bool {
+	for j := 0; j < len(needle); j++ {
+		b := s[i+j]
+		if b >= 'A' && b <= 'Z' {
+			b += 'a' - 'A'
+		}
+		if b != needle[j] {
+			return false
+		}
+	}
+	return true
+}
+
 // Placeholders, by what was hidden.
 const (
 	PhRedacted = "<redacted>"

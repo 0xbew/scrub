@@ -69,7 +69,8 @@ func scrub(text string, d *denylist.List, limit int) string {
 	}
 	return settled(text, func(t string) (string, bool) {
 		window := firstRunes(t, limit+RedactMargin)
-		out := renderFixed(window, detectText(window, d, modeScrub), false, func(t string) *span.Set { return detectText(t, d, modeScrub) })
+		spans, redetect := readOnce(window, func(t string) *span.Set { return detectText(t, d, modeScrub) })
+		out := renderFixed(window, spans, false, redetect)
 		out = reshape(out)
 		res := cut(out, limit, utf8.RuneCountInString(t))
 		return res, res != out
@@ -85,7 +86,8 @@ func Redact(text string, limit int) string {
 func redact(text string, limit int) string {
 	return settled(text, func(t string) (string, bool) {
 		window := firstRunes(t, limit+RedactMargin)
-		out := renderFixed(window, detectText(window, denylist.None, modeRedact), false, func(t string) *span.Set { return detectText(t, denylist.None, modeRedact) })
+		spans, redetect := readOnce(window, func(t string) *span.Set { return detectText(t, denylist.None, modeRedact) })
+		out := renderFixed(window, spans, false, redetect)
 		res := cut(out, limit, utf8.RuneCountInString(t))
 		return res, res != out
 	})

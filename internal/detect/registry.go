@@ -1,3 +1,4 @@
+// Package detect holds the scrubber's detectors: each reads one reading of a text and hides the spans it finds.
 package detect
 
 import (

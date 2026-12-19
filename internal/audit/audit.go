@@ -183,7 +183,7 @@ func readingsOf(texts []string) (apart, unescaped []string, all []*reading.Readi
 // when the safety net found it), added in the list's order.
 func denylistHits(add func(string, bool), apart []string, net map[string]bool, d *denylist.List) {
 	for _, id := range d.Identities {
-		add(id.Rule, anyOf(apart, func(t string) bool { return denylist.MatchesWithBoundary(id.Rx, t, id.Literal) }) || net[id.Rule])
+		add(id.Rule, anyOf(apart, func(t string) bool { return id.Matches(t) }) || net[id.Rule])
 	}
 	for _, v := range d.Vendors {
 		add(v.Rule, anyOf(apart, func(t string) bool { return v.Rx.MatchString(t) }))

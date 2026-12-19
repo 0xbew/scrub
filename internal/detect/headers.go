@@ -244,7 +244,7 @@ func (c *Scan) headers() {
 // fixedHeaders: every known header's name that stands as a word, and its value.
 func (c *Scan) fixedHeaders() {
 	s := c.S
-	low := lex.AsciiLower(s)
+	low := c.lowered()
 	for _, h := range FixedHeaders {
 		for at := 0; ; {
 			k := strings.Index(low[at:], h)

@@ -23,7 +23,7 @@ func (a *auditor) configSets() {
 
 // configCommand: read reads the keys and values of each command of cc.
 func (a *auditor) configCommand(cc vocab.ConfigCommand, read func(args []int)) {
-	for _, args := range keyArgs(a.s, cc.Program, cc.Sub) {
+	for _, args := range keyArgs(a.s, a.lowered(), cc.Program, cc.Sub) {
 		read(args)
 	}
 }
@@ -51,10 +51,10 @@ func (a *auditor) hostPasswords(args []int) {
 }
 
 // keyArgs: for each command of program in s that no command before it already read (lex.CommandsAt), its arguments
-// after the first one that is sub (its keys and values).
-func keyArgs(s, program, sub string) [][]int {
+// after the first one that is sub (its keys and values). low is s lowered (lex.AsciiLower).
+func keyArgs(s, low, program, sub string) [][]int {
 	var out [][]int
-	for _, args := range lex.CommandsAt(s, program, detect.Programs(s, program)) {
+	for _, args := range lex.CommandsAt(s, program, detect.Programs(s, low, program)) {
 		for i, at := range args {
 			if crudeWord(s, at) == sub {
 				out = append(out, args[i+1:])
@@ -123,7 +123,7 @@ func (a *auditor) pipedEchoes(lo, hi int) {
 	head := a.s[lo:hi]
 	for _, prog := range []string{"echo", "printf"} {
 		// The first mention's words run to the pipe, so they hold every later one's.
-		if ps := detect.Programs(head, prog); len(ps) > 0 {
+		if ps := detect.Programs(head, a.lowered()[lo:hi], prog); len(ps) > 0 {
 			p := ps[0]
 			args := lex.CommandArgs(head, p, prog)
 			words := make([]string, len(args))

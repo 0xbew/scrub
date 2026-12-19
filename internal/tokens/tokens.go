@@ -4,10 +4,12 @@ import (
 	_ "embed"
 	"encoding/json"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 
+	"github.com/0xbew/scrub/internal/anchor"
 	"github.com/0xbew/scrub/internal/gate"
 	"github.com/0xbew/scrub/internal/lex"
 )
@@ -21,7 +23,12 @@ var TokensJSON []byte
 type tokenFormat struct {
 	rule string
 	key  string // the first fixed text, lowercased: a text without it cannot hold the token
-	rx   *regexp.Regexp
+	rx   *anchor.Regexp
+	// startable: the format's starts are found from its key (starts): each key and the lead bytes before it.
+	startable, hasLead bool
+	lead               [256]bool
+	// folds: the key is case-free and holds k or s, which anchor.Kelvin and anchor.LongS fold to.
+	folds bool
 }
 
 type TokenSegment struct {
@@ -35,6 +42,10 @@ type TokenSegment struct {
 var (
 	tokenFormats  []tokenFormat
 	IdentPrefixes []string
+	// keysByFirst: the formats whose key starts with each byte; keyPairs: the two bytes a key may start with (any
+	// second byte after a one-byte key).
+	keysByFirst [256][]int
+	keyPairs    [256 * 256]bool
 )
 
 const contRx = `(?:\\\r?\n)*`
@@ -70,7 +81,7 @@ func init() {
 		if key == "" {
 			panic("scrub: tokens.json: format " + f.ID + " has no fixed text")
 		}
-		tokenFormats = append(tokenFormats, tokenFormat{rule: f.ID, key: key, rx: regexp.MustCompile(pattern)})
+		tokenFormats = append(tokenFormats, newFormat(f.ID, pattern, key, f.Segments))
 		if p, ok := identPrefix(f.Segments[0]); ok {
 			prefixes[p] = true
 		}
@@ -78,7 +89,28 @@ func init() {
 	for p := range prefixes {
 		IdentPrefixes = append(IdentPrefixes, p)
 	}
+	for i, f := range tokenFormats {
+		keysByFirst[f.key[0]] = append(keysByFirst[f.key[0]], i)
+		for c := range 256 {
+			if len(f.key) == 1 || f.key[1] == byte(c) {
+				keyPairs[int(f.key[0])<<8|c] = true
+			}
+		}
+	}
 	sort.Strings(IdentPrefixes)
+}
+
+func newFormat(rule, pattern, key string, segs []TokenSegment) tokenFormat {
+	f := tokenFormat{rule: rule, key: key, rx: anchor.MustCompile(pattern, nil)}
+	f.lead, f.startable = leadBytes(key, segs)
+	f.hasLead = slices.Contains(f.lead[:], true)
+	for _, seg := range segs {
+		if seg.Text != nil {
+			f.folds = seg.IgnoreCase && strings.ContainsAny(key, "ks")
+			break
+		}
+	}
+	return f
 }
 
 // formatPattern builds one format's regex and its key: the first fixed text, lowercased ("" when it has none).
@@ -208,43 +240,80 @@ func blankEscapes(s string) string {
 // blanked. Overlaps are kept: the union is hidden.
 // An option letter attached to its value (`-d` then a token) glues the letter to the token's prefix too; this
 // reading blanks a one-letter option at a word's start at the same length.
-var shortOptionRx = regexp.MustCompile(`(?:^|[\s'"=(])(-[A-Za-z])[A-Za-z0-9]`)
-
+// The option is `-` and a letter, then a letter or digit, at the text's start or after a blank (as RE2's `\s`
+// reads one), a quote, `=` or `(`. No two overlap: none of the three can stand before another.
 func blankShortOptions(s string) string {
-	b := []byte(s)
-	for _, m := range shortOptionRx.FindAllStringSubmatchIndex(s, -1) {
-		b[m[2]], b[m[2]+1] = ' ', ' '
+	var b []byte
+	for i := strings.IndexByte(s, '-'); i >= 0; i = lex.NextByte(s, '-', i+1) {
+		if i+2 >= len(s) || !lex.IsUpperASCII(s[i+1]) && !lex.IsLowerASCII(s[i+1]) || !lex.IsAlnumASCII(s[i+2]) {
+			continue
+		}
+		if i > 0 && strings.IndexByte("\t\n\f\r '\"=(", s[i-1]) < 0 {
+			continue
+		}
+		if b == nil {
+			b = []byte(s)
+		}
+		b[i], b[i+1] = ' ', ' '
+	}
+	if b == nil {
+		return s
 	}
 	return string(b)
 }
 
 func TokenSpans(s string, emit func(lo, hi int)) {
+	scanTokens(s, func(lo, hi int) bool {
+		emit(lo, hi)
+		return true
+	})
+}
+
+// HasToken reports whether TokenSpans finds anything in s.
+func HasToken(s string) bool {
+	found := false
+	scanTokens(s, func(_, _ int) bool {
+		found = true
+		return false
+	})
+	return found
+}
+
+// scanTokens emits what TokenSpans emits, in the same order, until emit returns false.
+func scanTokens(s string, emit func(lo, hi int) bool) {
 	if gate.Off(gate.Tokens) {
 		return
 	}
 	lowered := lex.AsciiLower(s)
 	readings := []string{s}
-	if b := blankEscapes(s); b != s {
-		readings = append(readings, b)
+	// Each blanking reading is the text itself when the text holds nothing it blanks.
+	if strings.IndexByte(s, '\\') >= 0 {
+		if b := blankEscapes(s); b != s {
+			readings = append(readings, b)
+		}
 	}
 	if b := blankShortOptions(s); b != s {
 		readings = append(readings, b)
 	}
-	for _, f := range tokenFormats {
-		if !strings.Contains(lowered, f.key) {
+	folded := anchor.Folds(s)
+	offsets := keyOffsets(lowered)
+	for i := range tokenFormats {
+		keys := offsets[i]
+		if len(keys) == 0 {
 			continue
 		}
+		f := &tokenFormats[i]
+		starts := f.starts(keys, folded)
 		for _, r := range readings {
-			for _, m := range f.rx.FindAllStringIndex(r, -1) {
-				emit(m[0], m[1])
+			if !f.rx.EachIndex(r, starts, emit) {
+				return
 			}
 		}
 	}
-	hashSpans(s, emit)
-}
-
-func HasToken(s string) bool {
-	found := false
-	TokenSpans(s, func(lo, hi int) { found = true })
-	return found
+	stopped := false
+	hashSpans(s, func(lo, hi int) {
+		if !stopped {
+			stopped = !emit(lo, hi)
+		}
+	})
 }

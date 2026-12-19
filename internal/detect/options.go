@@ -5,15 +5,16 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/0xbew/scrub/internal/anchor"
 	"github.com/0xbew/scrub/internal/lex"
 )
 
 // --- program options (R2) ----------------------------------------------------------------
 
-// Programs: every mention of a program, at a word boundary.
-func Programs(s, program string) []int {
+// Programs lists every mention of a program in s, at a word boundary. low is s with A-Z lowered (lex.AsciiLower), so
+// a caller reading many programs lowers s once.
+func Programs(s, low, program string) []int {
 	var out []int
-	low := lex.AsciiLower(s)
 	for at := 0; ; {
 		k := strings.Index(low[at:], program)
 		if k < 0 {
@@ -67,7 +68,7 @@ func (c *Scan) withArgvView(read func(*Scan)) {
 func (c *Scan) commandOptions() {
 	s := c.S
 	for _, po := range PasswordOptions {
-		mentions := Programs(s, po.Program)
+		mentions := Programs(s, c.lowered(), po.Program)
 		if po.leftDash {
 			mentions = slices.DeleteFunc(mentions, func(p int) bool { return p > 0 && s[p-1] == '-' })
 		}
@@ -108,7 +109,7 @@ func (c *Scan) hideOptionValue(po passwordOption, a int) {
 // lines into one command, and reading each mention to its end took time growing with the square of the list.
 func (c *Scan) curlUser() {
 	s := c.S
-	for _, args := range commandsOf(s, "curl") {
+	for _, args := range c.commandsOf("curl") {
 		for _, a := range args {
 			if s[a] != '-' {
 				continue
@@ -290,7 +291,7 @@ func SkipConts(s string, i int) int {
 func (c *Scan) mysql() {
 	s := c.S
 	end := 0
-	for _, at := range mysqlClients(s) {
+	for _, at := range mysqlClients(s, c.lowered()) {
 		if at < end {
 			continue
 		}
@@ -303,10 +304,10 @@ func (c *Scan) mysql() {
 // `mysqlsh`, `mariadb-dump`, `mariabackup`); each reads its password options as mysql does.
 var mysqlClientPrefixes = []string{"mysql", "mariadb", "mariabackup", "xtrabackup"}
 
-// mysqlClients: where every word that starts with one of mysqlClientPrefixes starts, in order.
-func mysqlClients(s string) []int {
+// mysqlClients: where every word that starts with one of mysqlClientPrefixes starts, in order. low is s lowered
+// (lex.AsciiLower).
+func mysqlClients(s, low string) []int {
 	var out []int
-	low := lex.AsciiLower(s)
 	for _, prefix := range mysqlClientPrefixes {
 		for at := 0; ; {
 			k := strings.Index(low[at:], prefix)
@@ -362,7 +363,7 @@ func mysqlPasswordAt(s string, d int) (int, bool) {
 	return 0, false
 }
 
-var secretSetRx = regexp.MustCompile(`(?i)\bsecrets? set\b`)
+var secretSetRx = anchor.MustCompile(`(?i)\bsecrets? set\b`, func(s string) ([]int, bool) { return anchor.Words(s, true, "secret") })
 
 // secretSet: `secret set NAME ... --body VALUE` / `-b VALUE` / `-bVALUE`, to the line's end. A match before the end
 // of the line read for the match before it is skipped: its line ends there too, so its options were read.

@@ -137,6 +137,7 @@ func (a *auditor) withArgvView(read func(*auditor)) {
 		v.s = view
 		// a's index and reads are of a's text
 		v.lines, v.valueEnds, v.contLines, v.runFrom, v.runTo = lex.LineIndex{}, lex.WordRun{}, lex.LineRead{}, 0, 0
+		v.low, v.lowRead = "", false
 		read(&v)
 	}
 }
@@ -154,7 +155,7 @@ func (a *auditor) commandOptions() {
 
 // eachArg: read on each argument of each command of program that no command before it already read (lex.CommandsAt).
 func (a *auditor) eachArg(program string, read func(at int)) {
-	for _, args := range lex.CommandsAt(a.s, program, detect.Programs(a.s, program)) {
+	for _, args := range lex.CommandsAt(a.s, program, detect.Programs(a.s, a.lowered(), program)) {
 		for _, at := range args {
 			read(at)
 		}

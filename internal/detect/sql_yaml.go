@@ -1,14 +1,38 @@
 package detect
 
 import (
-	"regexp"
+	"slices"
 	"strings"
 
+	"github.com/0xbew/scrub/internal/anchor"
 	"github.com/0xbew/scrub/internal/lex"
 	"github.com/0xbew/scrub/internal/vocab"
 )
 
-var EnvRx = regexp.MustCompile(`(?im)(?:^[ \t+-]*ENV|\bsetx)[ \t]+([A-Za-z0-9_-]+)[ \t]+`)
+// EnvRx matches a Dockerfile ENV or a Windows setx line, and the name it sets.
+var EnvRx = anchor.MustCompile(`(?im)(?:^[ \t+-]*ENV|\bsetx)[ \t]+([A-Za-z0-9_-]+)[ \t]+`, envStarts)
+
+// envStarts: where EnvRx may match: the start of a line whose blanks, `+` and `-` run to an ENV, and each setx.
+func envStarts(s string) ([]int, bool) {
+	envs, _ := anchor.Words(s, true, "env")
+	setx, ok := anchor.Words(s, true, "setx")
+	if !ok {
+		return nil, false
+	}
+	var out []int
+	for _, k := range envs {
+		q := k
+		for q > 0 && strings.IndexByte(" \t+-", s[q-1]) >= 0 {
+			q--
+		}
+		if q == 0 || s[q-1] == '\n' {
+			out = append(out, q)
+		}
+	}
+	out = append(out, setx...)
+	slices.Sort(out)
+	return slices.Compact(out), true
+}
 
 func (c *Scan) envLines() {
 	s := c.S
@@ -24,13 +48,16 @@ func (c *Scan) envLines() {
 	}
 }
 
-var SqlKeyRx = regexp.MustCompile(`(?i)\b(?:PASSWORD(?:[ \t]+FOR[ \t]+\S+[ \t]*=)?|IDENTIFIED(?:[ \t]+WITH[ \t]+\w+)?[ \t]+BY(?:[ \t]+VALUES)?)\s+`)
+// SQLKeyRx matches a SQL statement's PASSWORD or IDENTIFIED BY, up to the value after it.
+var SQLKeyRx = anchor.MustCompile(`(?i)\b(?:PASSWORD(?:[ \t]+FOR[ \t]+\S+[ \t]*=)?|IDENTIFIED(?:[ \t]+WITH[ \t]+\w+)?[ \t]+BY(?:[ \t]+VALUES)?)\s+`,
+	func(s string) ([]int, bool) { return anchor.Words(s, true, "password", "identified") })
 
-var IdentifiedByRx = regexp.MustCompile(`(?i)\bIDENTIFIED[ \t]+BY[ \t]+`)
+// IdentifiedByRx matches IDENTIFIED BY, up to the value after it.
+var IdentifiedByRx = anchor.MustCompile(`(?i)\bIDENTIFIED[ \t]+BY[ \t]+`, func(s string) ([]int, bool) { return anchor.Words(s, true, "identified") })
 
 func (c *Scan) sql() {
 	s := c.S
-	for _, m := range SqlKeyRx.FindAllStringIndex(s, -1) {
+	for _, m := range SQLKeyRx.FindAllStringIndex(s, -1) {
 		v := m[1]
 		if v >= len(s) {
 			continue
@@ -120,7 +147,21 @@ func (c *Scan) identifiedByValueAt(v int) {
 	c.hideValue(v, e)
 }
 
-var blockHeadRx = regexp.MustCompile(`(?im)^([+-]?)([ \t]*)(?:-[ \t]+)?["']?([A-Za-z0-9_-]+)["']?[ \t]*:[ \t]*(?:[!&]\S*[ \t]+)*[|>][-+0-9]*[ \t]*(?:#[^\r\n]*)?\r?\n`)
+var blockHeadRx = anchor.MustCompile(`(?im)^([+-]?)([ \t]*)(?:-[ \t]+)?["']?([A-Za-z0-9_-]+)["']?[ \t]*:[ \t]*(?:[!&]\S*[ \t]+)*[|>][-+0-9]*[ \t]*(?:#[^\r\n]*)?\r?\n`,
+	blockHeadStarts)
+
+// blockHeadStarts: where blockHeadRx may match: the start of each line that holds a `:` and a `|` or `>`.
+func blockHeadStarts(s string) ([]int, bool) {
+	var out []int
+	for lo := 0; lo < len(s); {
+		end := lex.LineEnd(s, lo)
+		if line := s[lo:end]; strings.IndexByte(line, ':') >= 0 && strings.ContainsAny(line, "|>") {
+			out = append(out, lo)
+		}
+		lo = end + 1
+	}
+	return out, true
+}
 
 // blockScalars: a YAML block scalar under a credential's name: every line after it indented
 // deeper than the name's line.

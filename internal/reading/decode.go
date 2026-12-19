@@ -14,7 +14,8 @@ func (r *Reading) percentDecode() *Reading { return r.percentDecodeAs(true) }
 // `+` stays (a path, or text that only escapes some bytes).
 func (r *Reading) percentDecodeAs(plus bool) *Reading {
 	s := r.Text
-	out := &Reading{Kind: readPercent, Pct: plus || r.Pct, Pctd: true, Src: r.Src}
+	out := &Reading{Kind: readPercent, Pct: plus || r.Pct, Pctd: true, Src: r.Src,
+		Lo: make([]int32, 0, len(s)), Hi: make([]int32, 0, len(s))}
 	b := make([]byte, 0, len(s))
 	for i := 0; i < len(s); i++ {
 		if s[i] == '%' && i+2 < len(s) {
@@ -117,6 +118,9 @@ func unescapeLevels(level *Reading, add func(*Reading)) {
 		if hasJSONEscape(level.Text) {
 			add(level.unescape(true))
 		}
+		if !hasEscape(level.Text) {
+			break
+		}
 		next := level.unescape(false)
 		if next.Text == level.Text {
 			break
@@ -124,6 +128,11 @@ func unescapeLevels(level *Reading, add func(*Reading)) {
 		level = next
 		add(level)
 	}
+}
+
+// hasEscape: s holds a backslash before its last byte, so unescape(false) changes it.
+func hasEscape(s string) bool {
+	return len(s) > 1 && strings.IndexByte(s[:len(s)-1], '\\') >= 0
 }
 
 // decodings: each decoding a receiver may apply to r that changes it.
@@ -164,7 +173,9 @@ type derived struct {
 }
 
 func (r *Reading) derive(kind readingKind) *derived {
-	return &derived{r: r, out: &Reading{Kind: kind, Pct: r.Pct, Pctd: r.Pctd, Joined: r.Joined, Src: r.Src}}
+	n := len(r.Text) // a decoding is seldom longer than what it decodes
+	return &derived{r: r, b: make([]byte, 0, n), out: &Reading{Kind: kind, Pct: r.Pct, Pctd: r.Pctd, Joined: r.Joined,
+		Src: r.Src, Lo: make([]int32, 0, n), Hi: make([]int32, 0, n)}}
 }
 
 // emit writes c as standing for r's bytes [i, j).

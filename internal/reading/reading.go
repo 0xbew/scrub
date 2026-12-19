@@ -144,9 +144,10 @@ func (r *Reading) inOrder() bool {
 func (r *Reading) unescape(json bool) *Reading {
 	s := r.Text
 	u := &unescaper{
-		r:   r,
-		out: &Reading{Kind: readUnescaped, Pct: r.Pct, Pctd: r.Pctd, Src: r.Src, Joined: r.Joined},
-		b:   make([]byte, 0, len(s)),
+		r: r,
+		out: &Reading{Kind: readUnescaped, Pct: r.Pct, Pctd: r.Pctd, Src: r.Src, Joined: r.Joined,
+			Lo: make([]int32, 0, len(s)), Hi: make([]int32, 0, len(s))},
+		b: make([]byte, 0, len(s)),
 	}
 	for i := 0; i < len(s); i++ {
 		if s[i] == '\\' && i+1 < len(s) {

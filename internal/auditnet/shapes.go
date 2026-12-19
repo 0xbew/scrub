@@ -16,6 +16,9 @@ var netEmailRx = regexp.MustCompile(`[A-Za-z0-9][A-Za-z0-9._%+-]*@[A-Za-z0-9-]+(
 
 // netEmail: an address whose last label is two or more letters standing as a word's end.
 func netEmail(s string) bool {
+	if strings.IndexByte(s, '@') < 0 {
+		return false
+	}
 	for _, m := range netEmailRx.FindAllStringIndex(s, -1) {
 		if m[1] >= len(s) || !(lex.IsAlnumASCII(s[m[1]]) || s[m[1]] == '-') {
 			return true
@@ -63,6 +66,9 @@ func netDiffRows(s string) string {
 // netPhoneIn: a North American number standing apart in t, or an international one with 8 to 15
 // digits that is no date.
 func netPhoneIn(t string) bool {
+	if !netNANPTail(t) && !netIntlStart(t) {
+		return false
+	}
 	for _, m := range netNANPRx.FindAllStringIndex(t, -1) {
 		if netPhoneApart(t, m[0], m[1]) {
 			return true
@@ -80,6 +86,35 @@ func netPhoneIn(t string) bool {
 		}
 	}
 	return false
+}
+
+// netNANPTail: t holds three digits, a space, `.` or `-`, and four digits, as every netNANPRx match ends.
+func netNANPTail(t string) bool {
+	for i := 3; i+4 < len(t); i++ {
+		if (t[i] == ' ' || t[i] == '.' || t[i] == '-') && netDigits(t[i-3:i]) && netDigits(t[i+1:i+5]) {
+			return true
+		}
+	}
+	return false
+}
+
+// netIntlStart: t holds `+` and a digit from 1, as every netIntlRx match starts.
+func netIntlStart(t string) bool {
+	for i := strings.IndexByte(t, '+'); i >= 0 && i+1 < len(t); i = lex.NextByte(t, '+', i+1) {
+		if t[i+1] >= '1' && t[i+1] <= '9' {
+			return true
+		}
+	}
+	return false
+}
+
+func netDigits(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if !lex.IsDigitASCII(s[i]) {
+			return false
+		}
+	}
+	return true
 }
 
 func netPhoneApart(s string, lo, hi int) bool {
