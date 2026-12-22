@@ -101,6 +101,12 @@ func TestScrubberHidesWhatItsAuditRefuses(t *testing.T) {
 		{"hex after a lookalike segment or host",
 			"https://github.com/acme/x-tree/3f9a2c1e8b7d6a5f4e3d2c1b0a9f8e7d6c5b4a39 https://acme.github.io/tree/3f9a2c1e8b7d6a5f4e3d2c1b0a9f8e7d6c5b4a39",
 			"https://github.com/acme/x-<long-token> https://acme.github.<long-token>"},
+		// A long run cut into short parts was kept after a kept link (`_`-joined after a post or commit link, `/`-joined after
+		// a post link): each part read as a word.
+		{"short parts after a kept link",
+			"https://x.com/acme/status/1234567890123456789/k3x_9ab_2cd_5ef_8gh_1ij_4kl_7mn_0op_3qr https://github.com/acme/x/commit/3f9a2c1e8b7d6a5f4e3d2c1b0a9f8e7d6c5b4a39/k3x_9ab_2cd_5ef_8gh_1ij_4kl_7mn_0op_3qr " +
+				"https://x.com/acme/status/1234567890123456789/k3x/9ab/2cd/5ef/8gh/1ij/4kl/7mn/0op/3qr",
+			"https://x.<long-token> https://github.<long-token> https://x.<long-token>"},
 	}
 	for _, c := range cases {
 		got := Scrub(c.in, NoDenylist, 4000)

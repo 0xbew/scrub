@@ -37,6 +37,9 @@ func (c *Scan) jwt() {
 
 func isRunChar(ch byte) bool { return lex.IsAlnumASCII(ch) || ch == '_' || ch == '+' || ch == '/' }
 
+// minLongRun: the fewest token characters the long-run rule hides.
+const minLongRun = 32
+
 // longRuns: any run of 32 or more token characters holding a letter and a digit, joined
 // across continuations; kept when it is a path or an identifier written as code.
 func (c *Scan) longRuns() {
@@ -54,7 +57,7 @@ func (c *Scan) longRuns() {
 		j, body, count := runEnd(s, i)
 		end, eq := padEnd(s, j)
 		i = j
-		if count < 32 {
+		if count < minLongRun {
 			continue
 		}
 		if !longRunGoes(s, start, end, eq, body) {
