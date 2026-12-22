@@ -172,6 +172,34 @@ func GitLinkIDs(s string, lo, hi int) [][2]int {
 	return ids
 }
 
+// --- a public post's permalink -------------------------------------------------------------
+
+// postLinkRx: an X (Twitter) post's permalink, the whole URL from its scheme: no port, no userinfo, no other host.
+// Group 1 is the path from the handle to the id, 2 the id. A handle is 1 to 15 letters, digits and `_` (X's own
+// limit) and the id is decimal, a 64-bit snowflake at most, so neither piece is one the long-run rule hides standing
+// alone. A link in any other form (no scheme, another host, a longer handle, a letter in the id) does not match.
+var postLinkRx = regexp.MustCompile(`https?://(?:www\.|mobile\.)?(?:x|twitter)\.com/` +
+	`((?:i/web|[A-Za-z0-9_]{1,15})/status/([0-9]{1,19}))`)
+
+// PostLink is a post permalink PostLinks finds: Path spans the handle (or `i/web`) through the id, ID the id.
+type PostLink struct{ Path, ID [2]int }
+
+// PostLinks returns the post permalinks (postLinkRx) whose path lies in s[lo:hi], as spans of s. As in GitLinkIDs,
+// the link must open the text or follow a blank, `(`, `<`, a quote, `[` or a backtick, and its id must end the text
+// or be followed by a blank or one of `/#?)>"'].,;:!` or a backtick.
+func PostLinks(s string, lo, hi int) []PostLink {
+	from := max(lo-maxLinkLookback, 0)
+	var links []PostLink
+	for _, m := range postLinkRx.FindAllStringSubmatchIndex(s[from:hi], -1) {
+		link := PostLink{Path: [2]int{from + m[2], from + m[3]}, ID: [2]int{from + m[4], from + m[5]}}
+		if link.Path[0] < lo || !linkOpens(s, from+m[0]) || !linkCloses(s, link.ID[1]) {
+			continue
+		}
+		links = append(links, link)
+	}
+	return links
+}
+
 func linkOpens(s string, i int) bool {
 	return i == 0 || lex.IsSpaceByte(s[i-1]) || strings.IndexByte("(<\"'[`", s[i-1]) >= 0
 }

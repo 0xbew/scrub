@@ -165,6 +165,9 @@ func TestKeptAroundAHiddenValue(t *testing.T) {
 		// A commit id in a git host's link is public, and the long-run rule took the owner, repo and path with it.
 		{"commit id in a link", "See https://github.com/acme/widget/blob/3f9a2c1e8b7d6a5f4e3d2c1b0a9f8e7d6c5b4a39/src/x.go#L10",
 			"See https://github.com/acme/widget/blob/3f9a2c1e8b7d6a5f4e3d2c1b0a9f8e7d6c5b4a39/src/x.go#L10"},
+		// A post's permalink is public, and the long-run rule took the handle, `status` and the id as one random run.
+		{"post permalink", "see https://x.com/acme/status/1234567890123456789 for context",
+			"see https://x.com/acme/status/1234567890123456789 for context"},
 	}
 	for _, c := range cases {
 		if got := Scrub(c.in, NoDenylist, 4000); got != c.want {

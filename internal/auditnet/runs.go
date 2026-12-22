@@ -1,6 +1,7 @@
 package auditnet
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/0xbew/scrub/internal/lex"
@@ -32,7 +33,7 @@ func netLongRun(s string) bool {
 		}
 		rest := s[i:j]
 		if len(rest) >= netMinRun {
-			rest = netWithoutGitIDs(s, i, j)
+			rest = netWithoutLinkIDs(s, i, j)
 		}
 		if len(rest) >= netMinRun && netRandom(rest) {
 			return true
@@ -42,12 +43,18 @@ func netLongRun(s string) bool {
 	return false
 }
 
-// netWithoutGitIDs: the run s[i:j] with each git object id a code host's link names (vocab.GitLinkIDs) taken out, so
-// the id's hex is not read as part of something random next to it.
-func netWithoutGitIDs(s string, i, j int) string {
+// netWithoutLinkIDs: the run s[i:j] with what a link names publicly taken out, so it is not read as part of something
+// random next to it: a git object id in a code host's link (vocab.GitLinkIDs), and a post permalink's path, handle
+// to id (vocab.PostLinks), which the scrubber keeps whatever its handle reads like.
+func netWithoutLinkIDs(s string, i, j int) string {
+	ids := vocab.GitLinkIDs(s, i, j)
+	for _, l := range vocab.PostLinks(s, i, j) {
+		ids = append(ids, l.Path)
+	}
+	slices.SortFunc(ids, func(a, b [2]int) int { return a[0] - b[0] })
 	var b strings.Builder
 	k := i
-	for _, id := range vocab.GitLinkIDs(s, i, j) {
+	for _, id := range ids {
 		b.WriteString(s[k:id[0]])
 		k = id[1]
 	}

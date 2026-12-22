@@ -19,7 +19,7 @@ func runParts(s string, start, end, eq int) [][2]int {
 	if eq == 0 && vocab.IsGitID(s[start:end]) && gitIDInProse(s, start) {
 		return nil
 	}
-	if eq == 0 && gitLink(s, start, end) {
+	if eq == 0 && (gitLink(s, start, end) || postLink(s, start, end)) {
 		return nil
 	}
 	return [][2]int{{start, end}}
@@ -29,14 +29,40 @@ func runParts(s string, start, end, eq int) [][2]int {
 // `https://github.com/acme/widget/commit/<id>`), and every other `/`-separated segment of the run is a word. A segment
 // that is neither (a base64 value's piece, an unknown hex key) leaves the run whole.
 func gitLink(s string, start, end int) bool {
-	token := s[start:end]
-	if !strings.Contains(token, "/") || strings.ContainsAny(token, `+\`) {
+	if !linkRun(s[start:end]) {
 		return false
 	}
 	ids := vocab.GitLinkIDs(s, start, end)
 	if len(ids) == 0 {
 		return false
 	}
+	return otherSegmentsAreWords(s, start, end, func(lo, hi int) bool { return slices.Contains(ids, [2]int{lo, hi}) })
+}
+
+// postLink: the run stands in a public post's permalink (vocab.PostLinks: `https://x.com/<handle>/status/<id>`), and
+// every `/`-separated segment of the run outside the link's path is a word. The path is kept whatever its handle
+// reads like: a handle of 15 characters at most and an id of digits are each too short or too plain to hide alone.
+func postLink(s string, start, end int) bool {
+	if !linkRun(s[start:end]) {
+		return false
+	}
+	links := vocab.PostLinks(s, start, end)
+	if len(links) == 0 {
+		return false
+	}
+	return otherSegmentsAreWords(s, start, end, func(lo, hi int) bool {
+		return slices.ContainsFunc(links, func(l vocab.PostLink) bool { return l.Path[0] <= lo && hi <= l.Path[1] })
+	})
+}
+
+// linkRun: a run that can stand in a link's path: it holds a `/`, and no `+` or continuation, which no link's path
+// segment does.
+func linkRun(token string) bool {
+	return strings.Contains(token, "/") && !strings.ContainsAny(token, `+\`)
+}
+
+// otherSegmentsAreWords: every `/`-separated segment of s[start:end] is either one kept(lo, hi) names or a word.
+func otherSegmentsAreWords(s string, start, end int, kept func(lo, hi int) bool) bool {
 	for lo := start; lo <= end; {
 		hi := strings.IndexByte(s[lo:end], '/')
 		if hi < 0 {
@@ -44,7 +70,7 @@ func gitLink(s string, start, end int) bool {
 		} else {
 			hi += lo
 		}
-		if seg := s[lo:hi]; seg != "" && !slices.Contains(ids, [2]int{lo, hi}) && !vocab.Wordlike(seg, vocab.IsPathSep) {
+		if seg := s[lo:hi]; seg != "" && !kept(lo, hi) && !vocab.Wordlike(seg, vocab.IsPathSep) {
 			return false
 		}
 		lo = hi + 1
