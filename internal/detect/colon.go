@@ -130,7 +130,7 @@ func (c *Scan) colonWords(i int, flow, tight bool) int {
 		if tight {
 			return c.valueEndFlow(j)
 		}
-		return lex.ValueEnd(s, j)
+		return c.valueEnd(j)
 	}
 	end := next(i)
 	if end == i {
@@ -232,11 +232,11 @@ func (c *Scan) quotedHeadValue(name string, ls, q, p int) {
 	s := c.S
 	if cl := c.quotedHeadCloser(ls, q); cl != "" {
 		v := lex.SkipBlanks(s, p+1)
-		k := closerIndex(s[p+1:ContLineEnd(s, p)], cl)
+		k := closerIndex(s[p+1:c.contLineEnd(p)], cl)
 		if v == p+1 || k < 0 || p+1+k <= v || s[v] == '$' || opensObject(s, v) || IsTypeWord(s, v) {
 			return
 		}
-		end := min(lex.ValueEnd(s, v), p+1+k)
+		end := min(c.valueEnd(v), p+1+k)
 		// The string's receiver reads a line of its own, so the name is judged as at a line's head.
 		if judged(name, s[v:end]) {
 			c.hideColonBody(v, end, false)

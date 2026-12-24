@@ -101,7 +101,7 @@ func (c *Scan) hideOptionValue(po passwordOption, a int) {
 	if v >= len(s) || !NotAnOption(s, v) {
 		return
 	}
-	c.hideValue(v, lex.ValueEnd(s, v))
+	c.hideValue(v, c.valueEnd(v))
 }
 
 // curlUser: `curl -u user:password` and its spellings; everything after the user's colon. A mention that is an
@@ -194,12 +194,12 @@ func (c *Scan) userPassword(v int) {
 			c.hideValue(v+colon+1, body)
 			// A part glued after the closing quote is the same word.
 			if body < end {
-				c.hideValue(end, lex.ValueEnd(s, end))
+				c.hideValue(end, c.valueEnd(end))
 			}
 			return
 		}
 	}
-	end := lex.ValueEnd(s, v)
+	end := c.valueEnd(v)
 	// The user may be quoted on its own (`"admin":x`); after its colon everything is the value.
 	i := v
 	for i < end {
@@ -271,7 +271,7 @@ func (c *Scan) hideOpensslPass(v int) {
 	}
 	if lex.LowerHasPrefix(s[v:], "pass:") {
 		w := SkipConts(s, v+5)
-		c.hideValue(w, lex.ValueEnd(s, w))
+		c.hideValue(w, c.valueEnd(w))
 	}
 }
 
@@ -377,7 +377,7 @@ func (c *Scan) secretSet() {
 		end = contLineEnd(s, m[1])
 		for i := m[1]; i < end; i++ {
 			if k, ok := secretBodyAt(s, i); ok {
-				c.hideValue(k, lex.ValueEnd(s, k))
+				c.hideValue(k, c.valueEnd(k))
 			}
 		}
 	}
@@ -446,6 +446,6 @@ func (c *Scan) npmAuth() {
 		if v == k || v >= len(s) || !NotAnOption(s, v) {
 			continue
 		}
-		c.hideValue(v, lex.ValueEnd(s, v))
+		c.hideValue(v, c.valueEnd(v))
 	}
 }

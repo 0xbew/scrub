@@ -98,9 +98,9 @@ func valueLike(v string) bool {
 // midValue: the value after a credential's name mid-sentence, from v: a quoted string that opens here and closes
 // on its line (its body), else the word to a blank (after a quote that never closes), without the wrapping a writer puts around it (`**x**`,
 // “ `x` “, `${x}`, curly quotes) or the punctuation that ends the sentence. A quote that closes a string opened
-// earlier (`"invalid token: " + t`) holds no value. Returns the span to judge and hide, or ok false.
-func midValue(s string, v int) (lo, hi int, ok bool) {
-	le := lex.LineEnd(s, v)
+// earlier (`"invalid token: " + t`) holds no value. le is the end of v's line. Returns the span to judge and hide, or
+// ok false.
+func midValue(s string, v, le int) (lo, hi int, ok bool) {
 	if q := s[v]; q == '"' || q == '\'' || q == '`' {
 		k := strings.IndexByte(s[v+1:le], q)
 		if k == 0 {
@@ -122,7 +122,12 @@ func midValue(s string, v int) (lo, hi int, ok bool) {
 	for e < le && !lex.IsSpaceByte(s[e]) && !(s[e] == '\\' && e+1 < le && lex.IsAlnumASCII(s[e+1])) {
 		e++
 	}
-	lo, hi = v, e
+	lo, hi = unwrapped(s, v, e)
+	return lo, hi, hi > lo
+}
+
+// unwrapped: the word s[lo:hi] without the wrapping a writer puts around it and the punctuation that ends the sentence.
+func unwrapped(s string, lo, hi int) (int, int) {
 	for _, w := range []string{"**", "*", "${", "“", "‘", "(", "[", "<"} {
 		if strings.HasPrefix(s[lo:hi], w) {
 			lo += len(w)
@@ -140,7 +145,7 @@ func midValue(s string, v int) (lo, hi int, ok bool) {
 		}
 		break
 	}
-	return lo, hi, hi > lo
+	return lo, hi
 }
 
 // midColon: `name: value` in the middle of a line (`see HEROKU_API_KEY: c55d… here`). A credential's name
@@ -153,7 +158,7 @@ func (c *Scan) midColon(name string, q, p int) {
 	if q > 0 && !(lex.IsSpaceByte(s[q-1]) || strings.IndexByte(";\"'`([<>*", s[q-1]) >= 0) {
 		return
 	}
-	lo, hi, v := midColonValue(s, p)
+	lo, hi, v := midColonValue(s, p, c.lines.LineEnd(s, p))
 	if lo < 0 {
 		return
 	}
@@ -215,8 +220,8 @@ func isReference(s string, v int) bool {
 
 // midColonValue: the value after the colon at p (lo, hi) and where its first byte is (v); lo is
 // -1 when nothing follows the colon, when what follows is a reference, a format directive, a
-// placeholder, a type or a block indicator, or when no value is read or it is a placeholder.
-func midColonValue(s string, p int) (lo, hi, v int) {
+// placeholder, a type or a block indicator, or when no value is read or it is a placeholder. le is the end of p's line.
+func midColonValue(s string, p, le int) (lo, hi, v int) {
 	if p+1 >= len(s) {
 		return -1, 0, 0
 	}
@@ -225,7 +230,7 @@ func midColonValue(s string, p int) (lo, hi, v int) {
 	if v >= len(s) || s[v] == '$' && isReference(s, v) || s[v] == '%' || opensObject(s, v) || StartsPlaceholder(s, v) || IsTypeWord(s, v) || IsBlockIndicator(s, v) {
 		return -1, 0, 0
 	}
-	lo, hi, ok := midValue(s, v)
+	lo, hi, ok := midValue(s, v, le)
 	// A placeholder inside the wrapping (`<<redacted>>`) is a value already hidden.
 	if !ok || StartsPlaceholder(s, lo) {
 		return -1, 0, 0

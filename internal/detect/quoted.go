@@ -38,14 +38,23 @@ func quotedWordEnd(s string, i int, ch byte) int {
 	if ch == '"' {
 		e = dqWordEnd(s, i)
 	} else {
-		le := lex.LineEnd(s, i+1)
-		if k := strings.IndexByte(s[i+1:le], '\''); k >= 0 {
-			e = i + 1 + k + 1
-		} else {
-			e = le
-		}
+		e = sqWordEnd(s, i)
 	}
 	return e
+}
+
+// sqWordEnd: the end of the `'` word at i: past its closing `'`, or at its line's end. It reads only to the first of
+// the two, so the quotes of a long line do not each read to its end.
+func sqWordEnd(s string, i int) int {
+	k := strings.IndexAny(s[i+1:], "'\n")
+	switch {
+	case k < 0:
+		return len(s)
+	case s[i+1+k] == '\'':
+		return i + 1 + k + 1
+	default:
+		return i + 1 + k
+	}
 }
 
 // dqWordEnd: the end of the `"` word at i, its escapes skipped: past its closing `"`, or at a

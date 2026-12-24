@@ -94,8 +94,7 @@ func ObjectEnd(s string, start int) int {
 }
 
 // objectStringEnd: where the string the quote c at i opens ends: just past its closing quote; for an unclosed `"` or
-// `'` string, at its line break; or at the text's end (past it by one when the last byte is a backslash, which skips
-// the byte after it).
+// `'` string, at its line break; or at the text's end, never past it (a backslash as the last byte escapes nothing).
 func objectStringEnd(s string, i int, c byte) int {
 	i++
 	for i < len(s) && s[i] != c && (c == '`' || s[i] != '\n') {
@@ -108,7 +107,7 @@ func objectStringEnd(s string, i int, c byte) int {
 	if i < len(s) && s[i] == c {
 		i++
 	}
-	return i
+	return min(i, len(s))
 }
 
 // maxSchemeTag bounds a scheme tag's name (`PBKDF2-SHA512`, `SHA512-CRYPT`, `PLAIN.BASE64`).

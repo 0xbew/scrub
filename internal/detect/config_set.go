@@ -17,7 +17,7 @@ func (c *Scan) configSets() {
 	for _, cc := range vocab.ConfigCommands {
 		for _, args := range c.commandsOf(cc.Program) {
 			for _, v := range configValueArgs(s, subArgs(s, args, cc.Sub)) {
-				c.hideValue(v, lex.ValueEnd(s, v))
+				c.hideValue(v, c.valueEnd(v))
 			}
 		}
 	}
@@ -89,7 +89,7 @@ func (c *Scan) stdinSecrets() {
 				words[i] = shellWord(s, a)
 			}
 			for _, a := range args[vocab.EchoOptions(prog, words):] {
-				c.hideValue(a, lex.ValueEnd(s, a))
+				c.hideValue(a, c.valueEnd(a))
 			}
 		}
 	}

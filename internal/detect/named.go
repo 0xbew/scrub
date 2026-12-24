@@ -50,7 +50,7 @@ func (c *Scan) quotedNameAssignment(p, vs int) {
 	if !vocab.IsCredentialName(name) {
 		return
 	}
-	ve := lex.ValueEnd(s, vs)
+	ve := c.valueEnd(vs)
 	c.hideValue(vs, ve)
 }
 
@@ -62,7 +62,7 @@ func (c *Scan) namedValue(name string, q, vs, outerEnd, depth int) (int, int) {
 	if name == "" || !nameStartByte(name[0]) {
 		return outerEnd, depth
 	}
-	ve := lex.ValueEnd(s, vs)
+	ve := c.valueEnd(vs)
 	if ve == vs {
 		c.nextLineValue(name, vs)
 		return outerEnd, depth
@@ -103,7 +103,7 @@ func (c *Scan) nextLineValue(name string, vs int) {
 	}
 	j = lex.SkipBlanks(s, j+1)
 	if j < len(s) && (s[j] == '"' || s[j] == '\'') {
-		c.hideQuotedBody(j, lex.ValueEnd(s, j))
+		c.hideQuotedBody(j, c.valueEnd(j))
 	}
 }
 

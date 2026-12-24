@@ -19,7 +19,7 @@ func (c *Scan) colonValue(name string, v int, flow, tight bool) {
 	if tight {
 		end = c.valueEndFlow(v)
 	} else {
-		end = lex.ValueEnd(s, v)
+		end = c.valueEnd(v)
 	}
 	if end > v && judged(name, s[v:end]) {
 		c.hideColonBody(v, end, false)
@@ -186,7 +186,7 @@ func (c *Scan) schemeAssigned(q int, name string, p int) {
 	if k >= len(s) || lex.IsSpaceByte(s[k]) {
 		return
 	}
-	c.hideValue(vs, lex.ValueEnd(s, vs))
+	c.hideValue(vs, c.valueEnd(vs))
 }
 
 // blanksContsBefore: where the blanks and escaped line breaks (`\` and a newline) that end at q

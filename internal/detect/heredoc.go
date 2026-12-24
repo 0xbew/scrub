@@ -33,7 +33,7 @@ func credentialHeredocs(t *heredocText, p int, skip *heredocSkip) {
 	s := t.s
 	v := lex.SkipBlanks(s, p+1)
 	direct := isHeredocOpener(s, v)
-	if !direct && (v >= len(s) || s[v] == '\n' || t.openerFrom(v) < 0 || t.restHidesFrom(v)) || !assignsCredential(s, p) {
+	if !direct && (v >= len(s) || s[v] == '\n' || t.openerFrom(v) < 0 || t.restHidesFrom(v)) || !t.assignsCredential(p) {
 		return
 	}
 	if direct {
@@ -68,6 +68,7 @@ type heredocText struct {
 	zsh     map[string]zshSpan
 	tails   map[int]int // for each end a hidden span ran to, the earliest start hidden to it (hide)
 	far     int         // the bytes read so far by reads with no opener in reach (farRead)
+	bracket backRead    // the last read back for an index's `[` (assignsCredential)
 }
 
 // heredocSkip: after a direct opener on its line, the stretch whose direct openers are not read again (its read took
@@ -124,10 +125,11 @@ func mayOpen(s string, i int) bool {
 
 // assignsCredential: whether the name assigned at the sign at p is a credential's, past blanks, an appending `+`
 // or `||` (`TOKEN+=`, `password ||=`) and an array index (`PASSWORDS[0]=`, `creds[password]=`, either name counting), quoted or not.
-func assignsCredential(s string, p int) bool {
+func (t *heredocText) assignsCredential(p int) bool {
+	s := t.s
 	e := operatorStart(s, p)
 	if e > 0 && s[e-1] == ']' {
-		if k := lastOnLine(s, e, '['); k >= 0 {
+		if k := t.bracket.last(s, e, '['); k >= 0 {
 			if isCredentialWord(strings.Trim(s[k+1:e-1], `"'`)) {
 				return true
 			}
@@ -153,6 +155,35 @@ func lastOnLine(s string, i int, c byte) int {
 		}
 	}
 	return -1
+}
+
+// backRead keeps the last answer of lastOnLine for one byte and one text. A read from a later i reads back only to
+// where the kept read started and then takes its answer, so the `]`s of a long line with no `[` (`]:]:]:`) read the
+// line once rather than back to its start each.
+type backRead struct {
+	from, found int
+	kept        bool
+}
+
+// last is lastOnLine(s, i, c); every call on one backRead passes the same s and c.
+func (r *backRead) last(s string, i int, c byte) int {
+	floor := 0
+	if r.kept && r.from <= i {
+		floor = r.from
+	}
+	found := -1
+	k := i - 1
+	for ; k >= floor && s[k] != '\n'; k-- {
+		if s[k] == c {
+			found = k
+			break
+		}
+	}
+	if k < floor && floor > 0 {
+		found = r.found
+	}
+	r.from, r.found, r.kept = i, found, true
+	return found
 }
 
 // operatorStart: where the assignment operator ending at the sign at p starts, its blanks aside: `=` alone, or with
@@ -197,8 +228,10 @@ type pendingOpener struct {
 
 // readBodies: the bodies of the openers on the line that ends at the line break le (and, when sameLine, of every
 // later opener on the first one's line), read in turn from the next line; where reading of the line holding the last
-// terminator goes on, just past its word (a substitution's `EOF)` closes it there); le when none was read.
-func readBodies(t *heredocText, le int, openers []pendingOpener, sameLine bool) int {
+// terminator goes on, just past its word (a substitution's `EOF)` closes it there), le when none was read; and where
+// zsh and dash read on past the bodies, still in the substitution, when a glued `EOF)` made them read further (-1
+// otherwise).
+func readBodies(t *heredocText, le int, openers []pendingOpener, sameLine bool) (resume, zsh int) {
 	s := t.s
 	if sameLine {
 		o := openers[len(openers)-1]
@@ -214,24 +247,30 @@ func readBodies(t *heredocText, le int, openers []pendingOpener, sameLine bool) 
 	// Read from the next line, and from after the bodies of the line's earlier openers when there are any: an earlier
 	// `<<` may be no heredoc (quoted text, `cout << x`), so both readings are hidden.
 	aligned, cut := t.lines.bodyStart(t, openers[0].at)
-	resume := bodiesFrom(t, le, le+1, openers)
+	resume, zsh = bodiesFrom(t, le, le+1, openers)
 	switch {
 	case cut && aligned < len(s):
 		// An earlier body ran past heredocMaxLines: these bodies start somewhere past that cap.
 		t.hide(aligned, t.fileEnd(aligned))
 	case aligned != le+1 && aligned < len(s):
 		// The value reads on from the earlier of the two readings, so no opener between them is passed over.
-		resume = min(resume, bodiesFrom(t, le, aligned, openers))
+		r, z := bodiesFrom(t, le, aligned, openers)
+		resume = min(resume, r)
+		if zsh < 0 || z >= 0 && z < zsh {
+			zsh = z
+		}
 	}
-	return resume
+	return resume, zsh
 }
 
 // bodiesFrom hides the bodies of openers in turn from lo, the first body's start; where reading of the line holding
 // the last terminator goes on (le when none was read). A body whose opener's line also holds its escaped form is
 // hidden only when its real terminator stands. Once a substitution's `EOF)` ended a body, the bodies as zsh and dash
-// read them, to the word alone (`EOF)` is a body line there), are hidden too (zshBody).
-func bodiesFrom(t *heredocText, le, lo int, openers []pendingOpener) int {
-	s, resume := t.s, le
+// read them, to the word alone (`EOF)` is a body line there), are hidden too (zshBody), and zsh is where that reading
+// goes on past them, inside the text (-1 when it is where bash's does, or none stands).
+func bodiesFrom(t *heredocText, le, lo int, openers []pendingOpener) (resume, zsh int) {
+	s := t.s
+	resume = le
 	zlo := lo // where the next body starts as zsh and dash read the line
 	for _, o := range openers {
 		word, j, ok := heredocOpenerWord(s, o.at)
@@ -249,11 +288,14 @@ func bodiesFrom(t *heredocText, le, lo int, openers []pendingOpener) int {
 			zlo = b.next
 		}
 		if b.next >= len(s) {
-			return len(s)
+			return len(s), -1
 		}
 		lo, resume = b.next, b.resume
 	}
-	return resume
+	if zlo == lo || zlo >= len(s) {
+		return resume, -1
+	}
+	return resume, zlo
 }
 
 // lineOpeners: the heredoc openers of the line last asked about (a digit-led word, a shift's, aside: `1<<2`) and

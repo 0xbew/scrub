@@ -60,6 +60,11 @@ func substitutionHeredocs(t *heredocText, v int, prev cover) cover {
 		sr.saw(i, at)
 		sr.hereString(hs)
 		if sr.r.read += next - i; sr.stopped(i, next) {
+			sr.covered.hi = min(sr.covered.hi, i)
+			if z := sr.zshResume(next); z >= 0 {
+				i = z
+				continue
+			}
 			break
 		}
 		i = next
@@ -109,14 +114,50 @@ type subRead struct {
 	covered   stretch
 	coveredAt []int // the openers and here-strings read on the covered line
 	capsFrom  int   // where the caps start afresh: the first opener's line end (-1 once passed)
+	zsh       []zshRead
+	inZsh     bool // whether the read goes on as zsh reads past a glued `EOF)` (zshResume)
+}
+
+// zshRead: where zsh and dash read on past a glued `EOF)`'s bodies, with the reader as it stood at their opener's line
+// break: the substitution `EOF)` closes in bash is still open there.
+type zshRead struct {
+	at int
+	r  valueReader
 }
 
 // bodies reads the bodies of the current line's openers at its line break i; where reading goes on (i when none was
-// read).
+// read). When zsh and dash read the bodies further (a glued `EOF)`), their reading is kept for zshResume.
 func (sr *subRead) bodies(i int) int {
-	next := readBodies(sr.text, i, sr.line, false)
+	next, z := readBodies(sr.text, i, sr.line, false)
 	sr.line = sr.line[:0]
+	if z >= 0 && !lex.FileHeaderAt(sr.s, z) {
+		sr.zsh = append(sr.zsh, zshRead{at: z, r: sr.r.fork()})
+	}
 	return next
+}
+
+// zshResume: where the read goes on once the value ended at next as bash reads it (next < 0, no cap): from a kept zsh
+// reading, the reader as it stood there, its caps' counts carried on (-1 when none is kept). Past `EOF)` and the
+// lines to the word alone, zsh and dash are still in the substitution, so its later openers are the value's.
+func (sr *subRead) zshResume(next int) int {
+	if next >= 0 || sr.r.capped != capNone || len(sr.zsh) == 0 {
+		return -1
+	}
+	z := sr.zsh[0]
+	sr.zsh = sr.zsh[1:]
+	z.r.lines, z.r.read, z.r.words = sr.r.lines, sr.r.read, sr.r.words
+	sr.r, sr.line, sr.inZsh = z.r, sr.line[:0], true
+	sr.na, _ = slices.BinarySearch(sr.angles, z.at) // outOfReach finds the openers from there again
+	return z.at
+}
+
+// hideRest hides the rest of the text from i, as a cap that ends a read still open does (heredocText.hideRest);
+// zsh's read past a glued `EOF)` hides nothing past its caps, since a bash script below one never closes its
+// substitution and would be hidden whole.
+func (sr *subRead) hideRest(i int) {
+	if !sr.inZsh {
+		sr.text.hideRest(i)
+	}
 }
 
 // saw records the opener read at i (at >= 0); the first one starts the covered stretch, the rest of its line (see
@@ -140,12 +181,12 @@ func (sr *subRead) stopped(i, next int) bool {
 	case next < 0:
 		sr.cut(i)
 		if sr.r.capped == capLines || sr.r.capped == capWords && sr.text.subAhead(i) {
-			sr.text.hideRest(i)
+			sr.hideRest(i)
 		}
 	case sr.overBytes():
 		sr.cut(i)
 		if sr.openPastCap(i) || sr.text.subAhead(i) {
-			sr.text.hideRest(i) // a word not yet open (a long key) goes on only to its line's end
+			sr.hideRest(i) // a word not yet open (a long key) goes on only to its line's end
 		}
 	case sr.outOfReach(next):
 		if sr.text.openerFrom(next) < 0 {
@@ -156,7 +197,7 @@ func (sr *subRead) stopped(i, next int) bool {
 		}
 		sr.cut(i)
 		if sr.openPastCap(i) || sr.text.subAhead(i) {
-			sr.text.hideRest(next) // the budget ends the read as the bytes cap would
+			sr.hideRest(next) // the budget ends the read as the bytes cap would
 		}
 	default:
 		return false
@@ -612,6 +653,13 @@ func wordEndsLine(s string, j int) bool {
 	}
 	j = lex.SkipBlanks(s, j)
 	return j >= len(s) || strings.IndexByte("\n\r|>;&", s[j]) >= 0 || s[j] == ')' && !strings.HasPrefix(s[j:], "))")
+}
+
+// fork: a copy of the reader whose frames are its own.
+func (r *valueReader) fork() valueReader {
+	c := *r
+	c.stack = slices.Clone(r.stack)
+	return c
 }
 
 // push opens a substitution closed by closer, keeping the quote open around it.

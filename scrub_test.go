@@ -114,6 +114,8 @@ func TestScrubberHidesWhatItsAuditRefuses(t *testing.T) {
 		{"here-string with nested quotes", `password=$(base64 -d <<<"$(printf '%s' "alpha zq9xkT7w")")`, "password=<redacted> -d <<<<redacted>)"},
 		// `EOF)` ends the body in bash only; zsh and dash read on to the word alone, so the lines between were sent.
 		{"body past a substitution's EOF) to the word alone", "password=$(cat <<EOF\nfirst\nEOF)\nzq9xkT7w\nEOF\n)", "password=<redacted> <<EOF\n<redacted>\nEOF\n)"},
+		// There the substitution is still open past the word alone: the next opener's body was sent.
+		{"opener after the word alone past EOF)", "password=$(cat <<EOF\nfirst\nEOF)\nEOF\ncat <<B\nzq9xkT7w\nB\n)", "password=<redacted> <<EOF\n<redacted>\nEOF\ncat <<B\n<redacted>\nB\n)"},
 		// Past a cap the reader cannot tell which openers are the value's: 40 line breaks into an open substitution, four
 		// runs of blanks with one ahead on the line, and an earlier body on the line past 2,000 lines each sent the body.
 		{"past the lines cap in an open substitution", "password=$(\n" + strings.Repeat(": step\n", 41) + "cat <<EOF\nzq9xkT7w\nEOF\n)",
@@ -185,6 +187,20 @@ func TestEdgesRefuseOrKeepReadable(t *testing.T) {
 		}
 		if _, err := ParseDenylist([]byte(`{"version": 2, "identities": [{"literal": "Zoë Quillfen", "role": "owner"}], "vendors": []}`), 1); err == nil {
 			t.Error("a payload version that differs from the one given was accepted")
+		}
+	})
+	t.Run("a backslash ending the text after an open quote does not panic", func(t *testing.T) {
+		// The open string's end was read one byte past the text: every entry point panicked.
+		for _, in := range []string{`passwd:'\`, `passwd:'zq9xkT7w\`, ` 0Apikey:"zq9xkT7w\`} {
+			_ = Audit(in, d) // the raw text's audit panicked too
+			for _, out := range []string{Scrub(in, d, 4000), ScrubDiff(in, d, 4000), Redact(in, 4000)} {
+				if strings.Contains(out, "zq9xkT7w") {
+					t.Errorf("%q: the value survives in %q", in, out)
+				}
+				if hits := Audit(out, d); len(hits) > 0 {
+					t.Errorf("%q: the audit refuses the output %q: %v", in, out, hits)
+				}
+			}
 		}
 	})
 	t.Run("a limit below the marker sends nothing, and a huge one does not overflow", func(t *testing.T) {

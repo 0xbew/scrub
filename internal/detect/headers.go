@@ -335,7 +335,7 @@ func (c *Scan) headerValue(q, ne int, h string, fixed bool) {
 	// Unquoted, a value that opens a quoted part (`X-Token:'abc'`) is the shell word it starts. A
 	// header name read inside a longer one (`api-key` in `'X-Api-Key:'`) is not unquoted.
 	if open == "" && (q == 0 || !lex.IsNameChar(s[q-1])) && v < len(s) && (s[v] == '"' || s[v] == '\'') {
-		c.hideQuotedBody(v, lex.ValueEnd(s, v))
+		c.hideQuotedBody(v, c.valueEnd(v))
 	}
 	switch h {
 	case "cookie":

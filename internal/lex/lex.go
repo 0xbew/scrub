@@ -125,6 +125,15 @@ func (x *LineIndex) LineStart(s string, i int) int {
 	return at[k-1] + 1
 }
 
+// LineEnd is LineEnd(s, i).
+func (x *LineIndex) LineEnd(s string, i int) int {
+	at := x.positions(s, '\n')
+	if k, _ := slices.BinarySearch(at, i); k < len(at) {
+		return at[k]
+	}
+	return len(s)
+}
+
 // Count is strings.Count(s[i:j], string(b)).
 func (x *LineIndex) Count(s string, b byte, i, j int) int {
 	if strings.IndexByte(indexed, b) < 0 {
@@ -260,34 +269,42 @@ func bareEnd(s string, i int) int {
 // ValueEnd: a shell word starting at i: quoted and bare parts glued, continuations
 // before any part. Returns i when there is no word.
 func ValueEnd(s string, i int) int {
-	end := i
-	j := i
 	for {
-		k := j
-		for {
-			n := ContAt(s, k)
-			if n == 0 {
-				break
-			}
-			k += n
+		e := PartEnd(s, i)
+		if e == i {
+			return i
 		}
-		if k >= len(s) {
-			return end
-		}
-		var e int
-		switch s[k] {
-		case '"':
-			e = dqEnd(s, k)
-		case '\'':
-			e = SqEnd(s, k)
-		default:
-			e = bareEnd(s, k)
-		}
-		if e <= k {
-			return end
-		}
-		end, j = e, e
+		i = e
 	}
+}
+
+// PartEnd returns the end of the part of a shell word glued at j (ValueEnd), past continuations before it, or j
+// when none is. ValueEnd steps from part end to part end, so a WordRun of PartEnd keeps its reads.
+func PartEnd(s string, j int) int {
+	k := j
+	for {
+		n := ContAt(s, k)
+		if n == 0 {
+			break
+		}
+		k += n
+	}
+	if k >= len(s) {
+		return j
+	}
+	var e int
+	switch s[k] {
+	case '"':
+		e = dqEnd(s, k)
+	case '\'':
+		e = SqEnd(s, k)
+	default:
+		e = bareEnd(s, k)
+	}
+	if e <= k {
+		return j
+	}
+	return e
 }
 
 // ValueEndFlow: an object literal's compact value (`{apiKey:"x"}`): quoted parts and

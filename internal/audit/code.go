@@ -313,12 +313,12 @@ func (a *auditor) diffRowsEnd(v, end int) int {
 	if a.r.Pct || v >= len(s) {
 		return end
 	}
-	ls := lex.LineStart(s, v)
+	ls := a.lines.LineStart(s, v)
 	mark := s[ls]
 	if (mark != '+' && mark != '-') || !diffRowAt(s, ls) || nestedMarkAt(s, ls) {
 		return end
 	}
-	for k := lex.LineEnd(s, v); k+1 < end; k = lex.LineEnd(s, k+1) {
+	for k := a.lines.LineEnd(s, v); k+1 < end; k = a.lines.LineEnd(s, k+1) {
 		if s[k+1] != mark || !diffRowAt(s, k+1) {
 			continue
 		}

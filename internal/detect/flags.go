@@ -101,7 +101,7 @@ func (c *Scan) flagValue(i, j, ne int, name string) {
 		// A password-family flag's value is also the word at the opener, as a receiver reading
 		// `--token VALUE` takes it.
 		if w := lex.SkipBlanks(s, k); j == i+2 && FixedFlag(name) {
-			c.hideValue(w, lex.ValueEnd(s, w))
+			c.hideValue(w, c.valueEnd(w))
 		}
 		return
 	}
@@ -110,7 +110,7 @@ func (c *Scan) flagValue(i, j, ne int, name string) {
 		// A here-string: the value is the word after it. A password-family flag's value is also
 		// the word at the operator, as a receiver reading `--token VALUE` takes it.
 		if j == i+2 && FixedFlag(name) {
-			c.hideValue(v, lex.ValueEnd(s, v))
+			c.hideValue(v, c.valueEnd(v))
 		}
 		v = lex.SkipBlanks(s, v+3)
 	}
@@ -121,7 +121,7 @@ func (c *Scan) flagValue(i, j, ne int, name string) {
 		c.hideValue(v, e)
 		return
 	}
-	c.hideValue(v, lex.ValueEnd(s, v))
+	c.hideValue(v, c.valueEnd(v))
 }
 
 // longFlagTakes: the flag name, long (two dashes from i to j), takes the word at v even when
