@@ -129,10 +129,10 @@ func heredocFirstLine(s string, lo int) string {
 func (a *auditor) options() { a.withArgvView((*auditor).commandOptions) }
 
 // withArgvView runs read on a, then, where a's text holds an argument list, on its view as a command's words
-// (lex.ArgvView), as the scrubber reads it.
+// (lex.ArgvViewByFile: as the scrubber reads it, except that a list ends at a diff's next file).
 func (a *auditor) withArgvView(read func(*auditor)) {
 	read(a)
-	if view, ok := lex.ArgvView(a.s); ok {
+	if view, ok := lex.ArgvViewByFile(a.s); ok {
 		v := *a
 		v.s = view
 		// a's index and reads are of a's text

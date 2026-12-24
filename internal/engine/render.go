@@ -183,18 +183,7 @@ func auditWordAt(s string, i int) (int, int) {
 // spanMask: for each byte of s, the kinds of the spans that hide it.
 // Each kind counts the spans open at each byte, so spans running to one line's end cost their ends, not their lengths.
 func spanMask(s string, spans *span.Set) []uint16 {
-	var opened [16][]int32 // per kind: +1 where a span starts, -1 where it ends; a uint16 mask holds 16 kinds
-	for _, sp := range spans.Spans {
-		lo, hi := max(sp.Lo, 0), min(sp.Hi, len(s))
-		if lo >= hi {
-			continue
-		}
-		if opened[sp.Kind] == nil {
-			opened[sp.Kind] = make([]int32, len(s)+1)
-		}
-		opened[sp.Kind][lo]++
-		opened[sp.Kind][hi]--
-	}
+	opened := kindDepths(spans, len(s))
 	mask := make([]uint16, len(s))
 	for k, d := range opened {
 		if d == nil {
@@ -209,6 +198,24 @@ func spanMask(s string, spans *span.Set) []uint16 {
 		}
 	}
 	return mask
+}
+
+// kindDepths: per kind, +1 where a span of it starts and -1 where one ends, over a text of n bytes (nil for a kind
+// with none); a uint16 mask holds 16 kinds.
+func kindDepths(spans *span.Set, n int) [16][]int32 {
+	var opened [16][]int32
+	for _, sp := range spans.Spans {
+		lo, hi := max(sp.Lo, 0), min(sp.Hi, n)
+		if lo >= hi {
+			continue
+		}
+		if opened[sp.Kind] == nil {
+			opened[sp.Kind] = make([]int32, n+1)
+		}
+		opened[sp.Kind][lo]++
+		opened[sp.Kind][hi]--
+	}
+	return opened
 }
 
 // wholeRunes: a hidden byte of a multi-byte rune hides the whole rune, so a run never splits one.

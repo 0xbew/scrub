@@ -168,6 +168,13 @@ func TestKeptAroundAHiddenValue(t *testing.T) {
 		// A post's permalink is public, and the long-run rule took the handle, `status` and the id as one random run.
 		{"post permalink", "see https://x.com/acme/status/1234567890123456789 for context",
 			"see https://x.com/acme/status/1234567890123456789 for context"},
+		// A credential's value ends with its line once its substitution closed, and a quote, inline code or comment
+		// that opened before it or after it is not its own: the script's next heredoc and everything after it was hidden.
+		{"a script after a value",
+			"TOKEN=$(gh auth token)  # don't log it\ncurl -H \"Authorization: Bearer $TOKEN\" https://api.example.test\nSend `Authorization: Bearer $TOKEN` with it.\n" +
+				"API_KEY = os.environ[\"API_KEY\"]  # \"\necho \"TOKEN=\"$TOKEN\n" + strings.Repeat("echo ok\n", 41) + "cat <<EOF > config.yaml\nname: demo\nEOF\necho done",
+			"TOKEN=<redacted> auth token)  # don't log it\ncurl -H \"Authorization:<redacted>\" https://api.example.test\nSend `Authorization: <redacted> with it.\n" +
+				"API_KEY = os.environ[\"<redacted>\"]  # \"\necho \"TOKEN=<redacted>\n" + strings.Repeat("echo ok\n", 41) + "cat <<EOF > config.yaml\nname: demo\nEOF\necho done"},
 	}
 	for _, c := range cases {
 		if got := Scrub(c.in, NoDenylist, 4000); got != c.want {

@@ -92,10 +92,25 @@ func (a *auditor) run() {
 // heredocValues, the shape the scrubber hides).
 func (a *auditor) heredocValues() {
 	detect.HeredocValues(a.s, func(lo, hi int) {
-		if live(a.s[lo:hi]) {
+		if live(withoutRowMarks(a.s[lo:hi])) {
 			a.hit("secret:named-value")
 		}
 	})
+}
+
+// withoutRowMarks: a heredoc body read in a diff as written, each line's row mark (`+`, `-`) dropped, so a body the
+// scrubber hid on its side (`+<redacted>`) reads as the placeholder it is.
+func withoutRowMarks(body string) string {
+	if !strings.Contains(body, "\n") && (body == "" || body[0] != '+' && body[0] != '-') {
+		return body
+	}
+	lines := strings.Split(body, "\n")
+	for k, l := range lines {
+		if l != "" && (l[0] == '+' || l[0] == '-') {
+			lines[k] = l[1:]
+		}
+	}
+	return strings.Join(lines, "\n")
 }
 
 // assignments: any name, `=`, a value.

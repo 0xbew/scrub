@@ -273,22 +273,37 @@ func rowEmails(window string, lines []lex.DiffLine, rows []int, out *span.Set) {
 	}
 }
 
-// keptOutside: the spans of out, cut at every protected byte.
+// keptOutside: the spans of out, cut at every protected byte. The spans of each kind are joined first (rendering hides
+// their union), so many spans over the same rows, such as a heredoc's rest to a file's end read once per value, cost
+// the text's length once per kind rather than once per span (kindDepths counts them, as spanMask does).
 func keptOutside(out *span.Set, protect []bool) *span.Set {
 	kept := &span.Set{}
-	for _, sp := range out.Spans {
-		lo := sp.Lo
-		for i := sp.Lo; i < sp.Hi; i++ {
-			if protect[i] {
-				if i > lo {
-					kept.Add(lo, i, sp.Kind)
-				}
-				lo = i + 1
-			}
+	for k, d := range kindDepths(out, len(protect)) {
+		if d != nil {
+			keptRuns(d, protect, span.Kind(k), kept)
 		}
-		kept.Add(lo, sp.Hi, sp.Kind)
 	}
 	return kept
+}
+
+// keptRuns adds to kept each maximal run of bytes some span of kind k covers (d counts them, kindDepths) and no protect
+// marks.
+func keptRuns(d []int32, protect []bool, k span.Kind, kept *span.Set) {
+	open, lo := int32(0), -1
+	for i := range protect {
+		open += d[i]
+		in := open > 0 && !protect[i]
+		switch {
+		case in && lo < 0:
+			lo = i
+		case !in && lo >= 0:
+			kept.Add(lo, i, k)
+			lo = -1
+		}
+	}
+	if lo >= 0 {
+		kept.Add(lo, len(protect), k)
+	}
 }
 
 // ScrubDiff is Scrub for a unified diff: each hunk side is read as its file holds it, and

@@ -93,9 +93,35 @@ in one place:
   line end, continuations joined.
 - `ArgvView`: the text with each argument list (`["redis-cli", "-a", "…"]`, `exec.Command("curl", …)`, a YAML flow
   sequence, a shell array) written as a command's words in place, offset for offset. The program-option and flag
-  readers, and the audit's, read it as well as the text, so an option in a list is read as in a command.
+  readers, and the audit's, read it as well as the text, so an option in a list is read as in a command. The
+  audit's flag and option checks read `ArgvViewByFile`, where a diff's file header (`diff --git`) also ends a list:
+  no list in one file has elements in the next. The scrubber, and the audit's safety net, keep reading such a list
+  on (`ArgvView`), so the scrubber hides more than the audit's checks ask.
 - `objectEnd` (braces with strings skipped), `heredocBody`, `blockScalarBody` (YAML
   indentation), `sqlLiteral`.
+- A credential's heredoc (`HeredocValues`, shared by the scrubber and the audit) opens right after its name's `=`
+  or `:` (with those opened after it on its line, `<<A <<EOF`), or inside a command substitution in the value
+  (`$(` or a backtick, nested, quoted or after other text: `password=$(cat <<EOF`, `${PW:-$(cat <<EOF`). The
+  substitution is read with its frames and quotes, each heredoc body skipped as the shell skips it, so every heredoc
+  in it is read; once one has opened, any opener in the next 40 line breaks or 8 KiB (bodies aside), quoted or not,
+  is the value's while it stays open, so a quote, comment or `)` read wrong only makes the read go on. A
+  substitution that closed keeps its line read (`$(get) && cat <<EOF`) but ends the value with it; a `#` comment in
+  a substitution is read to its line's end (or a backtick pair's closer), its `)` and quotes the comment's, and a case pattern's `)` closes nothing.
+  A quote or backtick pair that opened before the value on its line (`curl -H "Authorization: Bearer $TOKEN"`, inline
+  code) is read as open from the line's start, so the value's text closes it rather than opening one (one at the
+  value's start opens the value's own when a blank stands since the earlier one opened: `5" screen; password="x`);
+  a `#` comment after the value ends it. So the script below an ordinary
+  line is not read as its value; a stray `"` before it on its line (an inch mark) still keeps the read open. Before its
+  substitution opens, a value is read through four runs of blanks (`Authorization: Bearer $(cat <<EOF`), and a
+  here-string's word in the substitution is hidden too (`$(base64 -d <<<x)`). The name may be quoted, appended to (`+=`, `||=`) or indexed. Each credential's value is read on its
+  own; the first opener's (or here-string's) line is read to its end with no
+  cap, and a later read stops on reaching an opener that read covered there. A body ends at the line holding the word alone (blanks and a diff row's
+  marker aside), or, in a substitution, the word glued to its closer (`EOF)`); then the body to the word alone, which zsh
+  and dash read (to the end when it never stands), is hidden too, as are the later bodies of the line in that reading. Past a cap (40 line breaks or 8 KiB before an opener, four runs of blanks
+  before a substitution on the line, 2,000 body lines) with the value still open (a frame, or its line, read on for its quotes, ending in
+  one or running on past 8 KiB) or a substitution ahead on its line, the text from the next opener or here-string is hidden to
+  its end or a diff's next file, not sent. A read with no opener left in reach reads on only to learn whether a cap
+  ends it; such reads share a budget of four times the text's length, which ends a read as the bytes cap does.
 - **Placeholders are atomic**: a value that is entirely placeholders (and quotes) is
   already hidden, so the detectors never re-read their own output. Idempotence
   (`Scrub(Scrub(x)) == Scrub(x)`) follows from this; there is no fixed-point loop.
@@ -235,6 +261,11 @@ NOT the scrubber's detectors (one lexer bug must not blind both, the v11 failure
   scalar's body is the lines indented past its key; a sibling key right after it means the block is empty.
   An unquoted header value with anything glued to its placeholder (`X-Token:<redacted>,`) is a value partly
   sent, as is `NAME=` followed by blanks or line breaks and a quoted string holding a placeholder.
+- A credential's colon value or keyword argument on a diff's `+` or `-` row stops before the next row of the same
+  mark, unless a literal opened before that row is still open there: the row's side, among the readings, reads the
+  value on over its rows as its file holds them. This read leans on the shared row reading (`reading.Of`) for that
+  side. A row of a diff inside a diff (`++x`), a row behind a prefix (`> +`), a value on a line that is no row, and a
+  reading with `+` read as a space read the value whole.
 
 ## 7. CLI (`cmd/scrub`)
 

@@ -15,6 +15,20 @@ const argvFill = '\x01'
 // argvMaxDepth bounds how deep lists nest before an opener is read as a plain byte.
 const argvMaxDepth = 32
 
+// diffFileHeader opens a line that starts a diff's next file.
+const diffFileHeader = "diff --git "
+
+// FileHeaderAt reports whether a diff's next file starts at i (`diff --git `).
+func FileHeaderAt(s string, i int) bool { return strings.HasPrefix(s[i:], diffFileHeader) }
+
+// FileEnd reports where the diff file holding i ends: at the start of the next line that opens a file, or the end of s.
+func FileEnd(s string, i int) int {
+	if k := strings.Index(s[i:], "\n"+diffFileHeader); k >= 0 {
+		return i + k + 1
+	}
+	return len(s)
+}
+
 // ArgvView returns s with every argument list written as a shell command's words, byte for byte in place, so an
 // offset in the view is the same offset in s:
 //   - the list's opener, the commas and comments between its elements and the line breaks between them (in a list
@@ -26,8 +40,15 @@ const argvMaxDepth = 32
 // Which lists are argument lists is argvListed's. A nested list's words go on its parent's command
 // (`spawn("x", ["-a", "v"])`), and a list inside a quoted string is read too. A text that ends first, or a closer of
 // another kind, ends a list. ok is false when s holds no list.
-func ArgvView(s string) (view string, ok bool) {
-	r := argvReader{s: s, out: &argvOut{s: s}}
+func ArgvView(s string) (view string, ok bool) { return argvView(s, false) }
+
+// ArgvViewByFile is ArgvView with a diff's file header (`diff --git`) ending every list, as the text's end does: no list
+// in one file of a diff has elements in the next. The audit reads it, so the next file's rows are not refused as a
+// list's elements; the scrubber reads ArgvView, which joins them and hides more.
+func ArgvViewByFile(s string) (view string, ok bool) { return argvView(s, true) }
+
+func argvView(s string, byFile bool) (view string, ok bool) {
+	r := argvReader{s: s, out: &argvOut{s: s, byFile: byFile}}
 	r.scan(0, 0)
 	if r.out.view == nil {
 		return s, false
@@ -54,6 +75,7 @@ type argvOut struct {
 	ends []int
 	// joinedTo: the opener of the list the last list read is joined to (argvJoin); 0 when none is.
 	joinedTo int
+	byFile   bool // a diff's file header ends a list (ArgvViewByFile)
 }
 
 // scan reads every list that opens from i on, depth lists deep.
@@ -102,7 +124,8 @@ func (r *argvReader) list(open, depth int) (int, bool) {
 	first := true // the next element opens the list or follows a comma
 	mark := len(r.out.ends)
 	joinedBefore := open > 0 && r.out.joinedTo == open // read before a list among the elements sets it
-	for i < len(s) {
+	end := len(s)                                      // where reading goes on when no closer ends the list
+	for i < len(s) && end == len(s) {
 		c := s[i]
 		switch {
 		// A comment only where an element may open, so floor division (`n // 2`) or a colour (`#fff`) is none.
@@ -110,6 +133,11 @@ func (r *argvReader) list(open, depth int) (int, bool) {
 			e := LineEnd(s, i)
 			l.comments = append(l.comments, [2]int{i, e})
 			i = e
+			continue
+		case c == '\n' && r.out.byFile && strings.HasPrefix(s[i+1:], diffFileHeader):
+			// A diff's next file ends the list as the text's end does: no list in one file has elements in another.
+			// Reading goes on at the header.
+			end = i
 			continue
 		case IsSpaceByte(c):
 			if c == '\n' || c == '\r' {
@@ -148,7 +176,7 @@ func (r *argvReader) list(open, depth int) (int, bool) {
 	if closer >= 0 {
 		return closer + 1, listed
 	}
-	return len(s), listed
+	return end, listed
 }
 
 // element reads into l the element at i of a list opened by open and returns its end.

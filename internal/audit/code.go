@@ -90,7 +90,7 @@ func (a *auditor) placeholderGlued(e int) {
 // colonLiterals: a live literal in a credential's colon value, to the value's end, whatever the value opens with (the
 // scrubber's colonLiterals).
 func (a *auditor) colonLiterals(i, e int) {
-	if v, end, ok := lex.ColonValue(a.s, i, e, detect.StatementEnd); ok && a.literalLive(v, end) {
+	if v, end, ok := lex.ColonValue(a.s, i, e, detect.StatementEnd); ok && a.literalLive(v, a.diffRowsEnd(v, end)) {
 		a.hit("secret:colon-value")
 	}
 }
@@ -98,7 +98,7 @@ func (a *auditor) colonLiterals(i, e int) {
 // keywordCallLiterals: a live literal in a credential's keyword argument whose value is a call, an index or a lambda,
 // to the value's end (the scrubber's keywordCallLiterals).
 func (a *auditor) keywordCallLiterals(i, e int) {
-	if v, end, ok := lex.KeywordCallValue(a.s, i, e, detect.StatementEnd); ok && a.literalLive(v, end) {
+	if v, end, ok := lex.KeywordCallValue(a.s, i, e, detect.StatementEnd); ok && a.literalLive(v, a.diffRowsEnd(v, end)) {
 		a.hit("secret:named-value")
 	}
 }
@@ -301,6 +301,52 @@ func leadsOnAnyDepth(s string, i int) bool {
 // wordAt: the word w stands whole at k.
 func wordAt(s string, k int, w string) bool {
 	return strings.HasPrefix(s[k:], w) && !lex.IsWordAt(s, k+len(w))
+}
+
+// diffRowsEnd: the end of a value read from v to end, cut before the next row of its mark after v's line, when v's line
+// is a diff's `+` or `-` row (diffRowAt, the mark first on the line): that row's side, among the readings (reading.Of),
+// reads the value on over its rows as its file holds them, so this read leans on it. It is not cut where a literal
+// left open before the row pairs across it, for a row of a diff inside a diff (a second mark after the first), nor in
+// a reading with `+` read as a space (its sides are built only for a form body).
+func (a *auditor) diffRowsEnd(v, end int) int {
+	s := a.s
+	if a.r.Pct || v >= len(s) {
+		return end
+	}
+	ls := lex.LineStart(s, v)
+	mark := s[ls]
+	if (mark != '+' && mark != '-') || !diffRowAt(s, ls) || nestedMarkAt(s, ls) {
+		return end
+	}
+	for k := lex.LineEnd(s, v); k+1 < end; k = lex.LineEnd(s, k+1) {
+		if s[k+1] != mark || !diffRowAt(s, k+1) {
+			continue
+		}
+		if nestedMarkAt(s, k+1) || literalOpenBefore(s, v, k) {
+			return end
+		}
+		return k
+	}
+	return end
+}
+
+// nestedMarkAt: the row at i holds another diff's mark right after its own (`++x`, `+-x`, a `+++` file header).
+func nestedMarkAt(s string, i int) bool { return i+1 < len(s) && (s[i+1] == '+' || s[i+1] == '-') }
+
+// literalOpenBefore: a literal that opens in s[v:k] does not close before k.
+func literalOpenBefore(s string, v, k int) bool {
+	for i := v; i < k; {
+		op, ok := lex.LiteralOpen(s, i, k)
+		if !ok {
+			return false
+		}
+		cl, closing := lex.LiteralEnd(s, op.Open, op.Slashes, op.Quote, k)
+		if closing == "" || cl > k {
+			return true
+		}
+		i = max(cl, op.Open+1)
+	}
+	return false
 }
 
 // diffRowAt: the line at i, after a statement's first, is a pasted diff's row (reading.RowAt), other than an indented

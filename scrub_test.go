@@ -76,6 +76,15 @@ func TestAuditPassesWhatThePythonAuditPasses(t *testing.T) {
 		{"three dashes", `echo "---DSN start---"`},
 		// A backtick value across diff rows: a line break and the next row's marker hold nothing.
 		{"value across diff rows", "api_key = <redacted>`<redacted>\n+<redacted>`"},
+		// A list one file of a diff leaves open ends at the next file's header: the next file's rows were read as
+		// `git config`'s key and value.
+		{"list open at a file's end", "diff --git a/x.py b/x.py\n--- a/x.py\n+++ b/x.py\n@@ -1,1 +1,2 @@\n a = 1\n" +
+			"+cmd = [\"git\", \"config\",\ndiff --git a/y.py b/y.py\n--- a/y.py\n+++ b/y.py\n@@ -1,1 +1,3 @@\n b = 2\n" +
+			"+    \"user.password\", read_it(),\n+]\n"},
+		// A keyword argument whose call the scrubber hid to its row's end is read in its diff's side: as written, the
+		// later `+` rows went on with it, up to another statement's literal.
+		{"keyword value at a row's end", "diff --git a/c.py b/c.py\n--- a/c.py\n+++ b/c.py\n@@ -1,0 +1,4 @@\n+def client():\n" +
+			"+    return Client(api_key=<redacted>\n+\n+LABEL = \"hello world\"\n"},
 	}
 	for _, c := range cases {
 		if hits := Audit(c.in, NoDenylist); len(hits) > 0 {
@@ -97,6 +106,31 @@ func TestScrubberHidesWhatItsAuditRefuses(t *testing.T) {
 		// A heredoc after a credential's `NAME=` or `name:`: its body was sent, a blank first line or not.
 		{"heredoc after a name and =", "DB_PASSWORD=<<EOF\n\nzq9xkT7w\nEOF", "DB_PASSWORD=<redacted>\n<redacted>\nEOF"},
 		{"heredoc after a name and a colon", "token: <<EOF\nzq9xkT7w\nEOF", "token: <redacted>\n<redacted>\nEOF"},
+		// A heredoc read by a command substitution opening the value: the scrubber hid `$(cat` and sent the body.
+		{"heredoc in a command substitution", "password=$(cat <<EOF\nzq9xkT7w\nEOF\n)", "password=<redacted> <<EOF\n<redacted>\nEOF\n)"},
+		{"heredoc in backticks, closed on its terminator's line", "export DB_PASSWORD=`cat <<-'EOF'\n\tzq9xkT7w\n\tEOF`\necho ok",
+			"export DB_PASSWORD=<redacted> <<-'EOF'\n<redacted>\n\tEOF`\necho ok"},
+		// A here-string's word with quotes nested in its substitution: the read stopped at the inner quote's blank.
+		{"here-string with nested quotes", `password=$(base64 -d <<<"$(printf '%s' "alpha zq9xkT7w")")`, "password=<redacted> -d <<<<redacted>)"},
+		// `EOF)` ends the body in bash only; zsh and dash read on to the word alone, so the lines between were sent.
+		{"body past a substitution's EOF) to the word alone", "password=$(cat <<EOF\nfirst\nEOF)\nzq9xkT7w\nEOF\n)", "password=<redacted> <<EOF\n<redacted>\nEOF\n)"},
+		// Past a cap the reader cannot tell which openers are the value's: 40 line breaks into an open substitution, four
+		// runs of blanks with one ahead on the line, and an earlier body on the line past 2,000 lines each sent the body.
+		{"past the lines cap in an open substitution", "password=$(\n" + strings.Repeat(": step\n", 41) + "cat <<EOF\nzq9xkT7w\nEOF\n)",
+			"password=<redacted>\n" + strings.Repeat(": step\n", 41) + "cat <redacted>"},
+		{"past the words cap with a substitution ahead", "password: a b c d e f $(cat <<EOF\nzq9xkT7w\nEOF\n)", "password: <redacted>"},
+		{"past an earlier body's cap on the line", "cat <<A >f; PASSWORD=$(cat <<EOF\nEOF\n" + strings.Repeat("\n", 2001) + "A\nzq9xkT7w\nEOF\n)",
+			"cat <<A >f; PASSWORD=<redacted> <<EOF\nEOF\n" + strings.Repeat("\n", 1999) + "<redacted>"},
+		// The rest hidden past a cap ends at a diff's next file, which is read on its own.
+		{"a value in the file after a hidden rest", "diff --git a/a.sh b/a.sh\n+password=$(\n" + strings.Repeat("+: step\n", 41) + "+cat <<EOF\n+x\n+EOF\n+)\n" +
+			"diff --git a/b.sh b/b.sh\n+TOKEN=$(cat <<EOF\n+zq9xkT7w\n+EOF\n+)",
+			"diff --git a/a.sh b/a.sh\n+password=<redacted>\n" + strings.Repeat("+: step\n", 41) + "+cat <redacted>\n" +
+				"diff --git a/b.sh b/b.sh\n+TOKEN=<redacted> <<EOF\n<redacted>\n+EOF\n+)"},
+		// A `)` a case pattern or a comment holds closes no substitution: the opener on a later line was sent.
+		{"case pattern on its own line", "PASSWORD=$(case \"$env\" in\n  prod)\n    cat <<EOF\nzq9xkT7w\nEOF\n;; esac)",
+			"PASSWORD=<redacted> \"$env\" in\n  prod)\n    cat <<EOF\n<redacted>\nEOF\n;; esac)"},
+		{"here-string word holding a case pattern", "password=$(base64 -d <<<$(case a in a) echo zq9xkT7w;; esac))", "password=<redacted> -d <<<<redacted>)"},
+		{"comment closing a paren", "PASSWORD=$( # step 1)\ncat <<EOF\nzq9xkT7w\nEOF\n)", "PASSWORD=<redacted> # step 1)\ncat <<EOF\n<redacted>\nEOF\n)"},
 		// A hex value was kept as a commit id after a segment that only ends in `tree` and on a host merely named `git…`.
 		{"hex after a lookalike segment or host",
 			"https://github.com/acme/x-tree/3f9a2c1e8b7d6a5f4e3d2c1b0a9f8e7d6c5b4a39 https://acme.github.io/tree/3f9a2c1e8b7d6a5f4e3d2c1b0a9f8e7d6c5b4a39",
