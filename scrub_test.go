@@ -133,6 +133,22 @@ func TestScrubberHidesWhatItsAuditRefuses(t *testing.T) {
 			"PASSWORD=<redacted> \"$env\" in\n  prod)\n    cat <<EOF\n<redacted>\nEOF\n;; esac)"},
 		{"here-string word holding a case pattern", "password=$(base64 -d <<<$(case a in a) echo zq9xkT7w;; esac))", "password=<redacted> -d <<<<redacted>)"},
 		{"comment closing a paren", "PASSWORD=$( # step 1)\ncat <<EOF\nzq9xkT7w\nEOF\n)", "PASSWORD=<redacted> # step 1)\ncat <<EOF\n<redacted>\nEOF\n)"},
+		// A `#` after an escaped blank or operator is the word's text, no comment: bash, zsh and dash read on. After a `(`
+		// zsh may read glob flags or qualifiers, and the opener after them.
+		{"# after an escaped blank past a closed substitution", "PASSWORD=$(get)\\ #$(cat <<EOF\nzq9xkT7w\nEOF\n)", "PASSWORD=<redacted> <<EOF\n<redacted>\nEOF\n)"},
+		{"# after an escaped operator past a closed substitution", "PASSWORD=$(get)\\;#$(cat <<EOF\nzq9xkT7w\nEOF\n)", "PASSWORD=<redacted> <<EOF\n<redacted>\nEOF\n)"},
+		{"# after an escaped blank in a substitution", "PASSWORD=$(echo a\\ #b; cat <<EOF\nzq9xkT7w\nEOF\n)", "PASSWORD=<redacted> a\\ #b; cat <<EOF\n<redacted>\nEOF\n)"},
+		{"zsh glob qualifiers in a substitution", "PASSWORD=$(ls *(#q.); cat <<EOF\nzq9xkT7w\nEOF\n)", "PASSWORD=<redacted> *(#q.); cat <<EOF\n<redacted>\nEOF\n)"},
+		// An array's `=(` or a function body's `(` is no glob: its `#c)` is a comment in bash and zsh, so the substitution
+		// stays open.
+		{"comment after an array's =(", "password=$(a=(#c)\nx)\ncat <<EOF\nzq9xkT7w\nEOF\necho)", "password=<redacted>\nx)\ncat <<EOF\n<redacted>\nEOF\necho)"},
+		{"comment after a non-ASCII name's =(", "password=$(café=(#c)\nx)\ncat <<EOF\nzq9xkT7w\nEOF\necho)", "password=<redacted>\nx)\ncat <<EOF\n<redacted>\nEOF\necho)"},
+		{"comment after a name with a non-letter rune's =(", "password=$(a⪪=(#c)\nx)\ncat <<EOF\nzq9xkT7w\nEOF\necho)", "password=<redacted>\nx)\ncat <<EOF\n<redacted>\nEOF\necho)"},
+		{"comment opening a function body", "password=$(f() (#c)\nx)\ncat <<EOF\nzq9xkT7w\nEOF\necho)", "password=<redacted> (#c)\nx)\ncat <<EOF\n<redacted>\nEOF\necho)"},
+		// A `(` after a blank is no glob in bash, whatever word comes before it: `time -p (` and zsh's `if [[ … ]] (`
+		// open a subshell whose `#c)` is a comment.
+		{"comment after time -p", "password=$(time -p (#c)\nx)\ncat <<EOF\nzq9xkT7w\nEOF\necho)", "password=<redacted> -p (#c)\nx)\ncat <<EOF\n<redacted>\nEOF\necho)"},
+		{"comment after a zsh short if", "password=$(if [[ x ]] (#c)\nx)\ncat <<EOF\nzq9xkT7w\nEOF\necho)", "password=<redacted> [[ x ]] (#c)\nx)\ncat <<EOF\n<redacted>\nEOF\necho)"},
 		// A hex value was kept as a commit id after a segment that only ends in `tree` and on a host merely named `git…`.
 		{"hex after a lookalike segment or host",
 			"https://github.com/acme/x-tree/3f9a2c1e8b7d6a5f4e3d2c1b0a9f8e7d6c5b4a39 https://acme.github.io/tree/3f9a2c1e8b7d6a5f4e3d2c1b0a9f8e7d6c5b4a39",

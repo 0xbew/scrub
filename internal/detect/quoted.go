@@ -38,23 +38,9 @@ func quotedWordEnd(s string, i int, ch byte) int {
 	if ch == '"' {
 		e = dqWordEnd(s, i)
 	} else {
-		e = sqWordEnd(s, i)
+		e = lex.SqWordEnd(s, i)
 	}
 	return e
-}
-
-// sqWordEnd: the end of the `'` word at i: past its closing `'`, or at its line's end. It reads only to the first of
-// the two, so the quotes of a long line do not each read to its end.
-func sqWordEnd(s string, i int) int {
-	k := strings.IndexAny(s[i+1:], "'\n")
-	switch {
-	case k < 0:
-		return len(s)
-	case s[i+1+k] == '\'':
-		return i + 1 + k + 1
-	default:
-		return i + 1 + k
-	}
 }
 
 // dqWordEnd: the end of the `"` word at i, its escapes skipped: past its closing `"`, or at a
@@ -114,6 +100,10 @@ func (c *Scan) quotedWholeAssignment(a, inner int, q byte) {
 // opening at a (its body ending at inner) holds its value to the word's closing quote.
 func (c *Scan) quotedFields(a, inner int) {
 	s := c.S
+	// The last field's end. Fields are read left to right, and a read through an `=` stands on the byte after it, so
+	// a field that starts before that end ends there too: the fields of one long query string (`"?token=x&…`) read
+	// it once.
+	end := 0
 	for p := a + 1; p < inner; p++ {
 		if s[p] != '=' {
 			continue
@@ -129,7 +119,10 @@ func (c *Scan) quotedFields(a, inner int) {
 		if vocab.IsCredentialName(s[nq:p]) {
 			// The field holds its value to the word's closing quote: a placeholder and
 			// more (`?token=<redacted> +rest"`) is a value partly sent.
-			c.hideWords(p+1, fieldEnd(s, p+1, inner))
+			if p+1 >= end {
+				end = fieldEnd(s, p+1, inner)
+			}
+			c.hideWords(p+1, end)
 		}
 	}
 }

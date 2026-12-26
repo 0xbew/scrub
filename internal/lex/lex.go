@@ -242,13 +242,33 @@ func SqEnd(s string, i int) int {
 	return LineEnd(s, i+1)
 }
 
-// bareEnd: an unquoted part at i, or i if there is none.
-func bareEnd(s string, i int) int {
+// SqWordEnd returns the end of the `'` word at i: past its closing `'`, or at its line's end. It reads only to the first of
+// the two, so the quotes of a long line do not each read to its end.
+func SqWordEnd(s string, i int) int {
+	k := strings.IndexAny(s[i+1:], "'\n")
+	switch {
+	case k < 0:
+		return len(s)
+	case s[i+1+k] == '\'':
+		return i + 1 + k + 1
+	default:
+		return i + 1 + k
+	}
+}
+
+// bareEnd: an unquoted part at i, or i if there is none. It keeps its read in steps (an escaped blank is a jump),
+// and takes the kept read's end for a byte that read stood on.
+func bareEnd(s string, i int, steps *Steps) int {
+	if end, ok := steps.Ended(i); ok {
+		return end
+	}
+	steps.Start(i)
 	j := i
 	for j < len(s) {
 		c := s[j]
 		if c == '\\' {
 			if j+1 < len(s) && (s[j+1] == ' ' || s[j+1] == '\t') {
+				steps.Jump(j, j+2)
 				j += 2
 				continue
 			}
@@ -263,7 +283,7 @@ func bareEnd(s string, i int) int {
 		}
 		j++
 	}
-	return j
+	return steps.End(j)
 }
 
 // ValueEnd: a shell word starting at i: quoted and bare parts glued, continuations
@@ -280,7 +300,11 @@ func ValueEnd(s string, i int) int {
 
 // PartEnd returns the end of the part of a shell word glued at j (ValueEnd), past continuations before it, or j
 // when none is. ValueEnd steps from part end to part end, so a WordRun of PartEnd keeps its reads.
-func PartEnd(s string, j int) int {
+func PartEnd(s string, j int) int { return PartEndSteps(s, j, nil) }
+
+// PartEndSteps is PartEnd, keeping its last read of a bare part in bare (a nil bare keeps nothing), so the values
+// that start inside one long bare part (`token=x&token=x&…`) read it once rather than once each.
+func PartEndSteps(s string, j int, bare *Steps) int {
 	k := j
 	for {
 		n := ContAt(s, k)
@@ -299,7 +323,7 @@ func PartEnd(s string, j int) int {
 	case '\'':
 		e = SqEnd(s, k)
 	default:
-		e = bareEnd(s, k)
+		e = bareEnd(s, k, bare)
 	}
 	if e <= k {
 		return j

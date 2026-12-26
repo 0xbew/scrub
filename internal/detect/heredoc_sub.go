@@ -744,9 +744,81 @@ func caseAt(s string, i int) bool {
 	return keywordAt(s, i, "case") && i+len("case") < len(s) && (s[i+len("case")] == ' ' || s[i+len("case")] == '\t')
 }
 
-// wordStart: whether a word starts at i, after a blank, a line break or an operator.
+// wordStart: whether a word starts at i, so a `#` there opens a comment: after a line break, escaped or not (a
+// continuation is read as the blank it most often follows, `get \⏎#`), or after a blank, an operator or a `(` not
+// escaped (`a\ #b` and `\;#` are one word), but for a zsh glob's flags (globFlags).
 func wordStart(s string, i int) bool {
-	return i == 0 || strings.IndexByte(" \t\n;(|&", s[i-1]) >= 0
+	if i == 0 || s[i-1] == '\n' {
+		return true
+	}
+	return strings.IndexByte(" \t;(|&", s[i-1]) >= 0 && !escapedAt(s, i-1) && !globFlags(s, i)
+}
+
+// globFlags: whether the `#` at i begins a zsh glob's flags or qualifiers: `#`, then bytes that are no blank, quote,
+// parenthesis or operator, then `)`, after a `(` glued to the word before it (`*(#q.)`, `x(#i)`, `--hide=(#i)*`).
+// Anywhere else the `#` opens a comment, as bash reads it there (`$(# step`, `time -p (#c)`, `a=(#c)`, `]] (#c)`);
+// zsh's `ls (#i)*` is hidden with its line.
+func globFlags(s string, i int) bool {
+	if s[i-1] != '(' || !gluedGlob(s[:i-1]) {
+		return false
+	}
+	j := i + 1
+	for j < len(s) && strings.IndexByte(" \t\r\n;|&<>()'\"`$#", s[j]) < 0 {
+		j++
+	}
+	return j < len(s) && s[j] == ')'
+}
+
+// globGlueWords: the reserved words a `(` glued to opens no glob after, in bash or zsh (`time(`, `if(`).
+var globGlueWords = []string{"!", "{", "}", "[[", "]]", "case", "coproc", "do", "done", "elif", "else", "end",
+	"esac", "fi", "for", "foreach", "function", "if", "in", "repeat", "select", "then", "time", "until", "while"}
+
+// gluedGlob: whether p, the text before a `(`, ends in a word a zsh glob's flags may follow: one that is not empty, a
+// substitution's `$`, a word of globGlueWords, `time`'s `-p` or `--`, the name `function` or `coproc` takes (bash
+// reads `function f(` as `function f (`; as an argument zsh reads a glob, hidden with its line) or an assignment's
+// `=` (assignName).
+func gluedGlob(p string) bool {
+	w := lastWord(p)
+	if w == "" || strings.HasSuffix(w, "$") || slices.Contains(globGlueWords, w) {
+		return false
+	}
+	if v, ok := strings.CutSuffix(w, "="); ok {
+		return !assignName(strings.TrimSuffix(v, "+"))
+	}
+	q := strings.TrimRight(p[:len(p)-len(w)], " \t")
+	k := lastWord(q)
+	switch {
+	case k == "function" || k == "coproc":
+		return false
+	case w == "-p":
+		return k != "time"
+	case w == "--":
+		return k != "time" && (k != "-p" || lastWord(strings.TrimRight(q[:len(q)-len(k)], " \t")) != "time")
+	}
+	return true
+}
+
+// assignName: whether v, a word's text before its `=`, names what an assignment sets: nothing (zsh's `=(`), a name or
+// a digit run (zsh's `1=(`), or a subscript's tail (`a[1]`, or `"]` of `a["k -1"]`, cut at a blank); `--hide=(` and
+// `./out=(` are globs. Any byte past ASCII counts as a name's: macOS bash checks a name byte by byte with Latin-1
+// isalnum, so `a⪪=(` is an array there whose `#c)` is a comment, whatever zsh reads. A byte no shell takes in a name
+// (`—x=(`) counts too: at a command's start the comment only hides more; as an argument it is zsh's glob, and an
+// opener later on its line is sent, as `main` sends it.
+func assignName(v string) bool {
+	if v == "" || strings.Contains(v, "]") {
+		return true
+	}
+	for i := 0; i < len(v); i++ {
+		if b := v[i]; b < 0x80 && b != '_' && !lex.IsAlnumASCII(b) {
+			return false
+		}
+	}
+	return true
+}
+
+// lastWord: the run of bytes ending p that are no blank, line break, operator, parenthesis or backtick.
+func lastWord(p string) string {
+	return p[strings.LastIndexAny(p, " \t\r\n;|&<>()`")+1:]
 }
 
 // keywordAt: whether the word at i is word, whole.

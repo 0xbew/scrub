@@ -21,8 +21,9 @@ type Scan struct {
 	// colonRuns: colonWords' reads, by whether in an object literal (flow) and glued (tight) (colonRun).
 	colonRuns [2][2]lex.WordRun
 	contLines lex.LineRead
-	// valueEnds: lex.ValueEnd's reads of S, by part end (valueEnd).
+	// valueEnds: lex.ValueEnd's reads of S, by part end, and the last bare part read (valueEnd).
 	valueEnds lex.WordRun
+	bareEnds  lex.Steps
 	flowEnds  lex.Steps
 	// headerEnds: hwordEnd's last read, outside a cookie and in one.
 	headerEnds [2]lex.Steps
@@ -40,9 +41,10 @@ func (c *Scan) lowered() string {
 }
 
 // valueEnd is lex.ValueEnd(c.S, i), kept by part end, so the values of a long line of glued parts
-// (`x "TOKEN="$(get) x "TOKEN="…`) read it once rather than once per value.
+// (`x "TOKEN="$(get) x "TOKEN="…`) read it once rather than once per value, and the values that start inside one
+// long bare part (`token=x&token=x&…`) read that part once.
 func (c *Scan) valueEnd(i int) int {
-	return c.valueEnds.Stop(i, func(j int) int { return lex.PartEnd(c.S, j) })
+	return c.valueEnds.Stop(i, func(j int) int { return lex.PartEndSteps(c.S, j, &c.bareEnds) })
 }
 
 func (c *Scan) Hide(a, b int, k span.Kind) {

@@ -71,7 +71,7 @@ func (a *auditor) headerValueAt(v int, quote byte) {
 		val = s[v:e]
 		vlo, vhi = v, e
 	} else {
-		lo, hi := schemeValue(s, v)
+		lo, hi := a.schemeValue(v)
 		val = s[lo:hi]
 		vlo, vhi = lo, hi
 		// Unquoted, the receiver's value runs to a blank: a placeholder with anything glued to it
@@ -155,7 +155,7 @@ func (a *auditor) schemeAssignmentAt(b int, w string) {
 	if ne == n || ne >= len(s) || (s[ne] != '=' && s[ne] != ':') || !vocab.IsCredentialName(s[n:ne]) {
 		return
 	}
-	lo, hi := schemeValue(s, ne+1)
+	lo, hi := a.schemeValue(ne + 1)
 	if live(s[lo:hi]) {
 		a.hitAt("secret:scheme-value", lo, hi)
 	}

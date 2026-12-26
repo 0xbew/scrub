@@ -21,6 +21,8 @@ type auditor struct {
 	valueEnds      lex.WordRun
 	contLines      lex.LineRead
 	runFrom, runTo int
+	// The last run bareRunEnd read, s[bareFrom:bareTo].
+	bareFrom, bareTo int
 	// The answer kept for one line (goesOnLive): stmtLine is that line's end plus one (0: none kept).
 	stmtLine int
 	stmtLive bool
@@ -61,7 +63,8 @@ func live(v string) bool {
 }
 
 // schemeWord: a value that opens with an auth scheme takes the word after it too.
-func schemeValue(s string, i int) (int, int) {
+func (a *auditor) schemeValue(i int) (int, int) {
+	s := a.s
 	w := i
 	for w < len(s) && lex.IsAlnumASCII(s[w]) {
 		w++
@@ -69,11 +72,19 @@ func schemeValue(s string, i int) (int, int) {
 	if w > i && lex.AuthSchemes[strings.ToLower(s[i:w])] {
 		k := lex.SkipBlanks(s, w)
 		if k > w && k < len(s) {
-			_, e := lex.CrudeValue(s, k)
+			_, e := a.crudeValue(k)
 			return i, e
 		}
 	}
-	return lex.CrudeValue(s, i)
+	return a.crudeValue(i)
+}
+
+// crudeValue is lex.CrudeValue(a.s, i), an unquoted value's end kept (bareRunEnd).
+func (a *auditor) crudeValue(i int) (int, int) {
+	if i < len(a.s) && strings.IndexByte("\"'`", a.s[i]) < 0 {
+		return i, a.bareRunEnd(i)
+	}
+	return lex.CrudeValue(a.s, i)
 }
 
 func (a *auditor) run() {
@@ -156,7 +167,7 @@ func (a *auditor) assignmentAt(p int) {
 	if q < p && vocab.IsCredentialName(name) {
 		a.receiverValue(p)
 	}
-	vlo, vhi := assignmentValue(s, q, p)
+	vlo, vhi := a.assignmentValue(q, p)
 	v := s[vlo:vhi]
 	if !live(v) {
 		return
@@ -171,7 +182,7 @@ func (a *auditor) assignmentAt(p int) {
 // placeholder with a closer glued to it too: an empty assignment (`NAME=;`) is refused rather than judged.
 func (a *auditor) receiverValue(p int) {
 	s := a.s
-	if e := receiverValueEnd(s, p+1); strings.Trim(s[p+1:e], "\"'") != "" && strings.Trim(s[p+1:e], "\"'") != lex.PhRedacted {
+	if e := a.receiverValueEnd(p + 1); strings.Trim(s[p+1:e], "\"'") != "" && strings.Trim(s[p+1:e], "\"'") != lex.PhRedacted {
 		a.hitAt("secret:named-value", p+1, e)
 	} else if e == p+1 {
 		// Nothing glued to `NAME=`: the receiver reads on past blanks and line breaks to a quoted string,
@@ -181,7 +192,7 @@ func (a *auditor) receiverValue(p int) {
 			w++
 		}
 		if w > p+1 && w < len(s) && (s[w] == '"' || s[w] == '\'') {
-			e := receiverValueEnd(s, w)
+			e := a.receiverValueEnd(w)
 			if v := strings.Trim(s[w:e], "\"'"); strings.Contains(v, "<redacted") && v != lex.PhRedacted {
 				a.hitAt("secret:named-value", w, e)
 			}
@@ -191,8 +202,9 @@ func (a *auditor) receiverValue(p int) {
 
 // assignmentValue: the span of the value after the `=` at p whose name starts at q. A quoted word that opens
 // with the assignment holds its value to the closing quote.
-func assignmentValue(s string, q, p int) (int, int) {
-	lo, hi := schemeValue(s, p+1)
+func (a *auditor) assignmentValue(q, p int) (int, int) {
+	s := a.s
+	lo, hi := a.schemeValue(p + 1)
 	vlo, vhi := lo, hi
 	if q < p {
 		k := q
@@ -424,6 +436,21 @@ func (a *auditor) runEnd(i int) int {
 		j++
 	}
 	a.runFrom, a.runTo = i, j
+	return j
+}
+
+// bareRunEnd: where the run at i without a space or quote (`[^\s"']+`) ends. As with runEnd, the last run read
+// answers again for a byte in it, so the values that start inside one long run (`token=x&token=x&…`) read it once.
+func (a *auditor) bareRunEnd(i int) int {
+	if a.bareFrom <= i && i < a.bareTo {
+		return a.bareTo
+	}
+	s := a.s
+	j := i
+	for j < len(s) && !lex.IsSpaceByte(s[j]) && s[j] != '"' && s[j] != '\'' {
+		j++
+	}
+	a.bareFrom, a.bareTo = i, j
 	return j
 }
 

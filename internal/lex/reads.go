@@ -65,9 +65,9 @@ type Steps struct {
 // jump: the read went from one byte straight to a later one, over the bytes between.
 type jump struct{ from, to int }
 
-// Ended returns the last read's end, when that read stood on i.
+// Ended returns the last read's end, when that read stood on i; a nil r kept none.
 func (r *Steps) Ended(i int) (int, bool) {
-	if i < r.from || i >= r.to {
+	if r == nil || i < r.from || i >= r.to {
 		return 0, false
 	}
 	k := sort.Search(len(r.jumps), func(k int) bool { return r.jumps[k].from >= i })

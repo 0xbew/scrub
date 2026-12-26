@@ -285,7 +285,8 @@ func jwtSegmentEnd(s string, j int) int {
 }
 
 // receiverValueEnd: `"(?:\\.|[^"\\\n])*"?`, `'[^'\n]*'?` or `[^\s"']+` at i.
-func receiverValueEnd(s string, i int) int {
+func (a *auditor) receiverValueEnd(i int) int {
+	s := a.s
 	if i >= len(s) {
 		return i
 	}
@@ -293,17 +294,9 @@ func receiverValueEnd(s string, i int) int {
 	case '"':
 		return lex.DqEndLine(s, i)
 	case '\'':
-		le := lex.LineEnd(s, i+1)
-		if k := strings.IndexByte(s[i+1:le], '\''); k >= 0 {
-			return i + 1 + k + 1
-		}
-		return le
+		return lex.SqWordEnd(s, i)
 	}
-	j := i
-	for j < len(s) && !lex.IsSpaceByte(s[j]) && s[j] != '"' && s[j] != '\'' {
-		j++
-	}
-	return j
+	return a.bareRunEnd(i)
 }
 
 // looksSecretOrFirstWord: the value, or its first word, looks random (a value read on past a

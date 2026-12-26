@@ -39,7 +39,7 @@ func (a *auditor) flagAt(i int) {
 	if flagValueRefused(s, i, j, ne, v) {
 		return
 	}
-	lo, hi := schemeValue(s, v)
+	lo, hi := a.schemeValue(v)
 	if live(s[lo:hi]) {
 		a.hitAt("secret:flag-value", lo, hi)
 	}
@@ -137,6 +137,7 @@ func (a *auditor) withArgvView(read func(*auditor)) {
 		v.s = view
 		// a's index and reads are of a's text
 		v.lines, v.valueEnds, v.contLines, v.runFrom, v.runTo = lex.LineIndex{}, lex.WordRun{}, lex.LineRead{}, 0, 0
+		v.bareFrom, v.bareTo = 0, 0
 		v.low, v.lowRead = "", false
 		read(&v)
 	}
@@ -214,7 +215,7 @@ func (a *auditor) curlUserAt(at int) {
 	arg := s[lo:hi]
 	if k := strings.IndexByte(arg, ':'); k >= 0 {
 		// After the user's colon: one value, as the receiver splits the argument.
-		w0, w1 := schemeValue(s, detect.SkipConts(s, lo+k+1))
+		w0, w1 := a.schemeValue(detect.SkipConts(s, lo+k+1))
 		if live(s[w0:w1]) {
 			a.hitAt("secret:flag-value", w0, w1)
 		}
